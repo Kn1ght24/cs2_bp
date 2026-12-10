@@ -1,8 +1,10 @@
-import { ArrowCounterClockwise, Code, Copy, Star } from '@phosphor-icons/react';
+import { ArrowCounterClockwise, Code, Copy, Crown, Star, Trophy } from '@phosphor-icons/react';
 import { Avatar } from '../../components/common/Avatar';
 import { EloBadge } from '../../components/common/EloBadge';
 import {
   calcAvgElo,
+  computeMvpTally,
+  computeSeriesSummary,
   getPlayer,
   getTeamName,
   resolvePickSides
@@ -14,6 +16,8 @@ import {
   copyToClipboard
 } from '../../services/export';
 import { useMatchStore } from '../../store/useMatchStore';
+import { PickemPanel } from './PickemPanel';
+import { PostmatchPanel } from './PostmatchPanel';
 
 export function SummaryPage() {
   const serverState = useMatchStore((s) => s.serverState);
@@ -29,6 +33,10 @@ export function SummaryPage() {
   const avgA = calcAvgElo(serverState, serverState.draft.teamA);
   const avgB = calcAvgElo(serverState, serverState.draft.teamB);
   const totalElo = avgA + avgB || 1;
+  const summary = computeSeriesSummary(serverState);
+  const mvp = computeMvpTally(serverState);
+  const scoreByMapNum = new Map(serverState.postmatch.mapScores.map((m) => [m.mapNum, m]));
+  const mvpLeaderIds = new Set(mvp.leaders.map((l) => l.player.id));
 
   const handleCopyAnnouncement = async () => {
     const ok = await copyToClipboard(announcement);
@@ -96,6 +104,51 @@ export function SummaryPage() {
           ) : null}
         </div>
       </div>
+
+      {/* Live / Final BO5 Scoreboard Banner */}
+      {summary.playedMaps > 0 || mvp.leaders.length > 0 ? (
+        <div className="esports-panel-elevated rounded-2xl border border-amber-400/25 px-4 py-4 sm:px-6">
+          <div className="flex flex-col items-center justify-between gap-3 sm:flex-row">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-display truncate text-base font-bold text-sky-400 sm:text-lg">
+                {serverState.room.teamAName}
+              </span>
+              {summary.seriesWinner === 'A' ? (
+                <span className="font-mono-num inline-flex items-center gap-1 rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                  <Trophy size={11} weight="fill" />
+                  CHAMPION
+                </span>
+              ) : null}
+            </div>
+
+            <div className="flex flex-col items-center">
+              <div className="font-mono-num flex items-center gap-3 text-2xl font-bold text-white sm:text-3xl">
+                <span className="text-sky-400">{summary.winsA}</span>
+                <span className="text-slate-500">:</span>
+                <span className="text-amber-400">{summary.winsB}</span>
+              </div>
+              <div className="font-mono-num text-[11px] text-slate-400">
+                总回合 {summary.totalRoundsA} : {summary.totalRoundsB}
+                {mvp.leaders.length > 0
+                  ? ` · MVP: ${mvp.leaders.map((l) => l.player.name).join(' / ')}`
+                  : ''}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 min-w-0">
+              {summary.seriesWinner === 'B' ? (
+                <span className="font-mono-num inline-flex items-center gap-1 rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                  <Trophy size={11} weight="fill" />
+                  CHAMPION
+                </span>
+              ) : null}
+              <span className="font-display truncate text-base font-bold text-amber-400 sm:text-lg">
+                {serverState.room.teamBName}
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {/* Team ELO Balance Comparison */}
       <div className="esports-panel rounded-2xl px-4 py-4 sm:px-5 space-y-2.5">
@@ -181,6 +234,12 @@ export function SummaryPage() {
                             />
                           ) : null}
                           <span className="truncate text-sm font-bold text-white">{p.name}</span>
+                          {mvpLeaderIds.has(p.id) ? (
+                            <span className="font-mono-num inline-flex items-center gap-0.5 rounded border border-amber-400/50 bg-amber-400/18 px-1.5 py-0.2 text-[10px] font-bold text-amber-300 shrink-0">
+                              <Crown size={10} weight="fill" />
+                              MVP
+                            </span>
+                          ) : null}
                           <span className="font-mono-num hidden sm:inline text-[11px] text-slate-400">
                             · {p.role}
                           </span>
@@ -221,6 +280,7 @@ export function SummaryPage() {
           {serverState.veto.picks.map((p) => {
             const m = getMapMeta(p.mapId);
             const { ctTeamName, tTeamName } = resolvePickSides(p, serverState);
+            const mapScore = scoreByMapNum.get(p.mapNum) || null;
             return (
               <div
                 key={p.mapId}
@@ -254,6 +314,30 @@ export function SummaryPage() {
                 <div className="font-mono-num relative z-10 space-y-0.5 border-t border-white/14 pt-2 text-[11px]">
                   <div className="truncate text-sky-300">CT: {ctTeamName}</div>
                   <div className="truncate text-amber-300">T: {tTeamName}</div>
+                  {mapScore ? (
+                    <div className="mt-1 flex items-center justify-between rounded bg-black/55 px-2 py-0.5 text-xs font-bold text-white">
+                      <span>
+                        {mapScore.scoreA} : {mapScore.scoreB}
+                      </span>
+                      <span
+                        className={
+                          mapScore.scoreA > mapScore.scoreB
+                            ? 'text-sky-300'
+                            : mapScore.scoreB > mapScore.scoreA
+                            ? 'text-amber-300'
+                            : 'text-slate-300'
+                        }
+                      >
+                        {mapScore.scoreA > mapScore.scoreB
+                          ? getTeamName(serverState, 'A')
+                          : mapScore.scoreB > mapScore.scoreA
+                          ? getTeamName(serverState, 'B')
+                          : 'DRAW'}
+                      </span>
+                    </div>
+                  ) : summary.seriesWinner ? (
+                    <div className="mt-1 text-[10px] text-slate-400">BO5 已决胜 · 未进行</div>
+                  ) : null}
                 </div>
               </div>
             );
@@ -263,6 +347,7 @@ export function SummaryPage() {
             ? (() => {
                 const decider = serverState.veto.decider;
                 const dm = getMapMeta(decider.mapId);
+                const mapScore = scoreByMapNum.get(5) || null;
                 const sideTxt =
                   decider.sideMode === 'KNIFE'
                     ? 'KNIFE FOR SIDE (拼刀)'
@@ -297,8 +382,34 @@ export function SummaryPage() {
                       <div className="text-xs text-slate-300">{dm?.cn || ''}</div>
                     </div>
 
-                    <div className="font-mono-num relative z-10 truncate border-t border-white/14 pt-2 text-[11px] font-bold text-[#ff884d]">
-                      {sideTxt}
+                    <div className="font-mono-num relative z-10 space-y-1 border-t border-white/14 pt-2 text-[11px] font-bold text-[#ff884d]">
+                      <div className="truncate">{sideTxt}</div>
+                      {mapScore ? (
+                        <div className="flex items-center justify-between rounded bg-black/55 px-2 py-0.5 text-xs font-bold text-white">
+                          <span>
+                            {mapScore.scoreA} : {mapScore.scoreB}
+                          </span>
+                          <span
+                            className={
+                              mapScore.scoreA > mapScore.scoreB
+                                ? 'text-sky-300'
+                                : mapScore.scoreB > mapScore.scoreA
+                                ? 'text-amber-300'
+                                : 'text-slate-300'
+                            }
+                          >
+                            {mapScore.scoreA > mapScore.scoreB
+                              ? getTeamName(serverState, 'A')
+                              : mapScore.scoreB > mapScore.scoreA
+                              ? getTeamName(serverState, 'B')
+                              : 'DRAW'}
+                          </span>
+                        </div>
+                      ) : summary.seriesWinner ? (
+                        <div className="text-[10px] font-normal text-slate-400">
+                          BO5 已决胜 · 未进行
+                        </div>
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -307,8 +418,17 @@ export function SummaryPage() {
         </div>
       </div>
 
+      {/* Spectator Pick'Em Predictions */}
+      <PickemPanel state={serverState} userId={userId} />
+
+      {/* Post-Match Scoreboard, Export & MVP Voting */}
+      <PostmatchPanel state={serverState} userId={userId} />
+
       {/* Text Announcement Preview */}
-      <div className="esports-panel rounded-2xl p-4 sm:p-5">
+      <div className="esports-panel rounded-2xl p-4 sm:p-5 space-y-2">
+        <div className="font-mono-num text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+          赛前赛程公告（含阵容与 BO5 地图 BP）
+        </div>
         <pre className="font-mono-num m-0 overflow-x-auto whitespace-pre-wrap rounded-xl border border-white/8 bg-[#0d0f15] p-4 text-xs leading-relaxed text-slate-200">
           {announcement}
         </pre>

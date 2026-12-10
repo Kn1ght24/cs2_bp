@@ -55,6 +55,8 @@ const ROLES = [
 
 const DRAFT_SEQUENCE = ['A', 'B', 'B', 'A', 'A', 'B', 'B', 'A'];
 
+const VALID_PICKEM_SCORES = new Set(['3-0', '3-1', '3-2']);
+
 const BO5_VETO_STEPS = [
   { index: 0, type: 'BAN', team: 'A', label: 'BAN 1' },
   { index: 1, type: 'BAN', team: 'B', label: 'BAN 2' },
@@ -100,6 +102,165 @@ function createEmptyVeto() {
     picks: [],
     decider: null,
     history: []
+  };
+}
+
+function createEmptyPickem() {
+  return {
+    locked: false,
+    spectatorOnly: false,
+    votes: Object.create(null)
+  };
+}
+
+function createEmptyPostmatch() {
+  return {
+    mapScores: [],
+    mvpVotingOpen: true,
+    mvpVotes: Object.create(null),
+    finishedAt: null
+  };
+}
+
+function resolveRoomMemberProfile(state, userId) {
+  if (typeof userId !== 'string' || !userId) return null;
+  const player = state.players.find((p) => p.ownerUserId === userId);
+  if (player) {
+    return {
+      userId,
+      name: player.name,
+      color: player.color,
+      isSpectator: false
+    };
+  }
+  const spec = state.spectators.find((s) => s.userId === userId);
+  if (spec) {
+    return {
+      userId,
+      name: spec.name,
+      color: spec.color,
+      isSpectator: true
+    };
+  }
+  if (state.hostUserId === userId) {
+    return {
+      userId,
+      name: 'Host',
+      color: AVATAR_PALETTE[0],
+      isSpectator: true
+    };
+  }
+  return null;
+}
+
+function syncMemberVoteProfiles(state, userId, { name, color, isSpectator }) {
+  if (!userId) return;
+  if (state.pickem?.votes && Object.hasOwn(state.pickem.votes, userId)) {
+    state.pickem.votes[userId].voterName = name;
+    state.pickem.votes[userId].voterColor = color;
+    if (typeof isSpectator === 'boolean') {
+      state.pickem.votes[userId].isSpectator = isSpectator;
+    }
+  }
+  if (state.postmatch?.mvpVotes && Object.hasOwn(state.postmatch.mvpVotes, userId)) {
+    state.postmatch.mvpVotes[userId].voterName = name;
+    if (typeof isSpectator === 'boolean') {
+      state.postmatch.mvpVotes[userId].isSpectator = isSpectator;
+    }
+  }
+}
+
+function getSeriesMapEntry(state, mapNum) {
+  if (!Number.isInteger(mapNum) || mapNum < 1 || mapNum > 5) return null;
+  if (mapNum <= 4) {
+    const pick = state.veto?.picks?.find((p) => p.mapNum === mapNum);
+    return pick ? { mapNum, mapId: pick.mapId } : null;
+  }
+  return state.veto?.decider ? { mapNum: 5, mapId: state.veto.decider.mapId } : null;
+}
+
+function parseMapScoreValue(raw) {
+  if (typeof raw === 'number') {
+    return Number.isInteger(raw) && raw >= 0 && raw <= 99 ? raw : null;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!/^\d{1,2}$/.test(trimmed)) return null;
+    const num = Number.parseInt(trimmed, 10);
+    return num >= 0 && num <= 99 ? num : null;
+  }
+  return null;
+}
+
+function computeSeriesSummary(state) {
+  const scoreMap = new Map();
+  for (const item of state.postmatch?.mapScores || []) {
+    if (item && Number.isInteger(item.mapNum) && getSeriesMapEntry(state, item.mapNum)) {
+      scoreMap.set(item.mapNum, item);
+    }
+  }
+
+  let winsA = 0;
+  let winsB = 0;
+  let totalRoundsA = 0;
+  let totalRoundsB = 0;
+  let playedMaps = 0;
+
+  for (let mapNum = 1; mapNum <= 5; mapNum += 1) {
+    const rec = scoreMap.get(mapNum);
+    if (!rec) continue;
+    playedMaps += 1;
+    totalRoundsA += rec.scoreA;
+    totalRoundsB += rec.scoreB;
+    if (rec.scoreA > rec.scoreB) winsA += 1;
+    else if (rec.scoreB > rec.scoreA) winsB += 1;
+  }
+
+  let seriesWinner = null;
+  if (winsA >= 3 && winsA > winsB) seriesWinner = 'A';
+  else if (winsB >= 3 && winsB > winsA) seriesWinner = 'B';
+
+  const winningScoreLabel = seriesWinner
+    ? `${Math.max(winsA, winsB)}-${Math.min(winsA, winsB)}`
+    : null;
+
+  return {
+    winsA,
+    winsB,
+    totalRoundsA,
+    totalRoundsB,
+    playedMaps,
+    seriesWinner,
+    winningScoreLabel
+  };
+}
+
+function computeMvpTally(state) {
+  const participantIds = new Set([...(state.draft?.teamA || []), ...(state.draft?.teamB || [])]);
+  const counts = Object.create(null);
+  for (const pid of participantIds) {
+    counts[pid] = 0;
+  }
+
+  let totalVotes = 0;
+  for (const vote of Object.values(state.postmatch?.mvpVotes || {})) {
+    if (vote && participantIds.has(vote.playerId) && getPlayer(state, vote.playerId)) {
+      counts[vote.playerId] = (counts[vote.playerId] || 0) + 1;
+      totalVotes += 1;
+    }
+  }
+
+  let maxVotes = 0;
+  for (const pid of Object.keys(counts)) {
+    if (counts[pid] > maxVotes) maxVotes = counts[pid];
+  }
+  const leaders = maxVotes > 0 ? Object.keys(counts).filter((pid) => counts[pid] === maxVotes) : [];
+
+  return {
+    totalVotes,
+    maxVotes,
+    leaders,
+    counts: { ...counts }
   };
 }
 
@@ -179,6 +340,8 @@ function syncTeamNameToCaptain(state, side) {
 function invalidateMatchProgress(state) {
   state.draft = createEmptyDraft();
   state.veto = createEmptyVeto();
+  state.pickem = createEmptyPickem();
+  state.postmatch = createEmptyPostmatch();
   if (state.phase !== 'lobby') {
     state.phase = 'lobby';
   }
@@ -238,6 +401,8 @@ function createRoomState({ roomId, hostUser }) {
     activeMapIds: ALL_CS2_MAPS.filter((m) => m.activeDefault).map((m) => m.id),
     draft: createEmptyDraft(),
     veto: createEmptyVeto(),
+    pickem: createEmptyPickem(),
+    postmatch: createEmptyPostmatch(),
     nextPlayerSeq: 2
   };
 }
@@ -262,6 +427,7 @@ function joinOrReconnectUser(state, { userId, nickname, avatarColor, avatarUrl }
       state.room.teamBName = `TEAM ${cleanNick.toUpperCase()}`;
     }
     state.spectators = state.spectators.filter((s) => s.userId !== userId);
+    syncMemberVoteProfiles(state, userId, { name: cleanNick, color, isSpectator: false });
     state.version += 1;
     return { role: getUserRoleInRoom(state, userId), claimedPlayerId: owned.id, spectator: false };
   }
@@ -276,6 +442,7 @@ function joinOrReconnectUser(state, { userId, nickname, avatarColor, avatarUrl }
     claimable.color = color;
     if (finalAvatar) claimable.avatarUrl = finalAvatar;
     state.spectators = state.spectators.filter((s) => s.userId !== userId);
+    syncMemberVoteProfiles(state, userId, { name: cleanNick, color, isSpectator: false });
     state.version += 1;
     return { role: getUserRoleInRoom(state, userId), claimedPlayerId: claimable.id, spectator: false };
   }
@@ -303,6 +470,7 @@ function joinOrReconnectUser(state, { userId, nickname, avatarColor, avatarUrl }
       state.hostUserId = userId;
     }
     state.spectators = state.spectators.filter((s) => s.userId !== userId);
+    syncMemberVoteProfiles(state, userId, { name: cleanNick, color, isSpectator: false });
     state.version += 1;
     return { role: getUserRoleInRoom(state, userId), claimedPlayerId: newPlayer.id, spectator: false };
   }
@@ -316,6 +484,7 @@ function joinOrReconnectUser(state, { userId, nickname, avatarColor, avatarUrl }
   } else {
     state.spectators.push({ userId, name: cleanNick, color, avatarUrl: finalAvatar });
   }
+  syncMemberVoteProfiles(state, userId, { name: cleanNick, color, isSpectator: true });
   state.version += 1;
   return { role: getUserRoleInRoom(state, userId), claimedPlayerId: null, spectator: true };
 }
@@ -415,6 +584,8 @@ function startDraftInternal(state) {
     timerRunning: false
   };
   state.veto = createEmptyVeto();
+  state.pickem = createEmptyPickem();
+  state.postmatch = createEmptyPostmatch();
   state.phase = 'draft';
   state.version += 1;
   return { ok: true, notice: '5EPL 队长蛇形选人开始' };
@@ -431,6 +602,7 @@ function startVetoInternal(state) {
     ...createEmptyVeto(),
     started: true
   };
+  state.postmatch = createEmptyPostmatch();
   state.phase = 'veto';
   state.version += 1;
   return { ok: true, notice: 'Major BO5 地图 BP 开始' };
@@ -510,6 +682,12 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
       if (target.name !== prevName) {
         if (state.captains.A === target.id) state.room.teamAName = `TEAM ${target.name.toUpperCase()}`;
         if (state.captains.B === target.id) state.room.teamBName = `TEAM ${target.name.toUpperCase()}`;
+        if (target.ownerUserId) {
+          syncMemberVoteProfiles(state, target.ownerUserId, {
+            name: target.name,
+            color: target.color
+          });
+        }
       }
       state.version += 1;
       return { ok: true };
@@ -687,6 +865,7 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
       }
       state.activeMapIds = ALL_CS2_MAPS.filter((m) => uniqueValid.includes(m.id)).map((m) => m.id);
       state.veto = createEmptyVeto();
+      state.postmatch = createEmptyPostmatch();
       if (state.phase === 'veto' || state.phase === 'summary') {
         state.phase = state.draft.completed ? 'draft' : 'lobby';
       }
@@ -754,6 +933,8 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
       state.draft.completed = false;
       state.draft.timerSec = 30;
       state.veto = createEmptyVeto();
+      state.pickem = createEmptyPickem();
+      state.postmatch = createEmptyPostmatch();
       if (state.phase !== 'draft') state.phase = 'draft';
       state.version += 1;
       return { ok: true };
@@ -889,9 +1070,183 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
       if (last.type === 'BAN') state.veto.bans.pop();
       else if (last.type === 'PICK') state.veto.picks.pop();
       state.veto.stepIndex = Math.max(0, state.veto.stepIndex - 1);
+      state.postmatch = createEmptyPostmatch();
       if (state.phase === 'summary') state.phase = 'veto';
       state.version += 1;
       return { ok: true };
+    }
+
+    case 'pickem:vote': {
+      if (!state.draft.completed) {
+        return { ok: false, message: '请等待 5EPL 选人完成后参与竞猜' };
+      }
+      if (state.pickem.locked) {
+        return { ok: false, message: "Pick'Em 竞猜已封盘锁定" };
+      }
+      const profile = resolveRoomMemberProfile(state, actorUserId);
+      if (!profile) {
+        return { ok: false, message: '仅房间成员可参与竞猜' };
+      }
+      if (state.pickem.spectatorOnly && !profile.isSpectator) {
+        return { ok: false, message: "当前仅限观战席参与 Pick'Em 竞猜" };
+      }
+
+      const winner = safePayload.winner === 'A' ? 'A' : (safePayload.winner === 'B' ? 'B' : '');
+      if (!winner) {
+        return { ok: false, message: '请选择支持的获胜队伍' };
+      }
+
+      const rawScore = safePayload.seriesScore;
+      let seriesScore = null;
+      if (rawScore !== null && rawScore !== undefined && rawScore !== '') {
+        const scoreStr = String(rawScore).trim();
+        if (!VALID_PICKEM_SCORES.has(scoreStr)) {
+          return { ok: false, message: '无效的 BO5 预测比分（仅支持 3-0 / 3-1 / 3-2）' };
+        }
+        seriesScore = scoreStr;
+      }
+
+      state.pickem.votes[profile.userId] = {
+        userId: profile.userId,
+        voterName: profile.name,
+        voterColor: profile.color,
+        isSpectator: profile.isSpectator,
+        winner,
+        seriesScore,
+        updatedAt: Date.now()
+      };
+      state.version += 1;
+      return { ok: true };
+    }
+
+    case 'pickem:toggleLock': {
+      if (!isHost) return { ok: false, message: "仅房主可锁定或开放 Pick'Em 竞猜" };
+      const nextLocked = typeof safePayload.locked === 'boolean' ? safePayload.locked : !state.pickem.locked;
+      state.pickem.locked = nextLocked;
+      state.version += 1;
+      return {
+        ok: true,
+        notice: nextLocked ? "Pick'Em 竞猜已封盘锁定" : "Pick'Em 竞猜已重新开放"
+      };
+    }
+
+    case 'pickem:setMode': {
+      if (!isHost) return { ok: false, message: "仅房主可切换 Pick'Em 参与范围" };
+      state.pickem.spectatorOnly = Boolean(safePayload.spectatorOnly);
+      state.version += 1;
+      return {
+        ok: true,
+        notice: state.pickem.spectatorOnly
+          ? "Pick'Em 已切换为仅观战席竞猜模式"
+          : "Pick'Em 已切换为全房可参与模式"
+      };
+    }
+
+    case 'postmatch:setMapScore': {
+      if (!isHost) return { ok: false, message: '仅房主可录入赛后地图比分' };
+      if (!state.veto.completed) {
+        return { ok: false, message: '请先完成 BO5 地图 BP 再录入比分' };
+      }
+
+      const mapNum = Number(safePayload.mapNum);
+      const mapEntry = Number.isInteger(mapNum) ? getSeriesMapEntry(state, mapNum) : null;
+      if (!mapEntry) {
+        return { ok: false, message: '无效的地图场次编号' };
+      }
+
+      const rawA = safePayload.scoreA;
+      const rawB = safePayload.scoreB;
+      const isEmptyA = rawA === null || rawA === undefined || String(rawA).trim() === '';
+      const isEmptyB = rawB === null || rawB === undefined || String(rawB).trim() === '';
+
+      if (isEmptyA && isEmptyB) {
+        state.postmatch.mapScores = state.postmatch.mapScores.filter((m) => m.mapNum !== mapNum);
+      } else {
+        if (isEmptyA || isEmptyB) {
+          return { ok: false, message: '请同时填写双方回合比分，或清空两侧以移除记录' };
+        }
+        const scoreA = parseMapScoreValue(rawA);
+        const scoreB = parseMapScoreValue(rawB);
+        if (scoreA === null || scoreB === null) {
+          return { ok: false, message: '回合比分需为 0~99 的整数' };
+        }
+
+        const nextScores = state.postmatch.mapScores.filter((m) => m.mapNum !== mapNum);
+        nextScores.push({
+          mapNum,
+          mapId: mapEntry.mapId,
+          scoreA,
+          scoreB
+        });
+        nextScores.sort((a, b) => a.mapNum - b.mapNum);
+        state.postmatch.mapScores = nextScores;
+      }
+
+      const summary = computeSeriesSummary(state);
+      let notice = null;
+      if (summary.seriesWinner) {
+        if (state.postmatch.finishedAt === null) {
+          state.postmatch.finishedAt = Date.now();
+        }
+        if (!state.pickem.locked) {
+          state.pickem.locked = true;
+        }
+        notice = `BO5 赛果已确认 · ${getTeamName(state, summary.seriesWinner)} (${summary.winsA}:${summary.winsB}) 获胜`;
+      } else {
+        state.postmatch.finishedAt = null;
+      }
+
+      state.version += 1;
+      return { ok: true, notice };
+    }
+
+    case 'postmatch:clearScores': {
+      if (!isHost) return { ok: false, message: '仅房主可清空赛后单图比分' };
+      state.postmatch.mapScores = [];
+      state.postmatch.finishedAt = null;
+      state.version += 1;
+      return { ok: true, notice: '已清空赛后单图比分' };
+    }
+
+    case 'postmatch:voteMvp': {
+      if (!state.veto.completed) {
+        return { ok: false, message: '请先完成 BP 进入对阵总览后再投 MVP' };
+      }
+      if (!state.postmatch.mvpVotingOpen) {
+        return { ok: false, message: 'MVP 投票已锁定结束' };
+      }
+      const profile = resolveRoomMemberProfile(state, actorUserId);
+      if (!profile) {
+        return { ok: false, message: '仅房间成员可参与 MVP 投票' };
+      }
+
+      const playerId = String(safePayload.playerId || '');
+      const participantIds = new Set([...state.draft.teamA, ...state.draft.teamB]);
+      if (!participantIds.has(playerId) || !getPlayer(state, playerId)) {
+        return { ok: false, message: '只能投票给本场参战队员' };
+      }
+
+      state.postmatch.mvpVotes[profile.userId] = {
+        voterUserId: profile.userId,
+        voterName: profile.name,
+        isSpectator: profile.isSpectator,
+        playerId,
+        updatedAt: Date.now()
+      };
+      state.version += 1;
+      return { ok: true };
+    }
+
+    case 'postmatch:toggleMvpVoting': {
+      if (!isHost) return { ok: false, message: '仅房主可锁定或开放 MVP 投票' };
+      const nextOpen =
+        typeof safePayload.open === 'boolean' ? safePayload.open : !state.postmatch.mvpVotingOpen;
+      state.postmatch.mvpVotingOpen = nextOpen;
+      state.version += 1;
+      return {
+        ok: true,
+        notice: nextOpen ? 'MVP 投票已重新开放' : 'MVP 投票已锁定封存'
+      };
     }
 
     case 'match:reset': {
@@ -930,7 +1285,8 @@ function getPublicState(state, onlineUserIds = []) {
       userId: s.userId,
       online: onlineSet.has(s.userId),
       name: s.name,
-      color: s.color
+      color: s.color,
+      avatarUrl: s.avatarUrl || ''
     })),
     onlineCount: onlineSet.size,
     spectatorCount: state.spectators.length,
@@ -949,6 +1305,23 @@ function getPublicState(state, onlineUserIds = []) {
       picks: state.veto.picks.map((p) => ({ ...p })),
       decider: state.veto.decider ? { ...state.veto.decider } : null,
       history: state.veto.history.map((h) => ({ ...h }))
+    },
+    pickem: {
+      locked: Boolean(state.pickem?.locked),
+      spectatorOnly: Boolean(state.pickem?.spectatorOnly),
+      votes: Object.values(state.pickem?.votes || {})
+        .map((v) => ({ ...v }))
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+    },
+    postmatch: {
+      mapScores: (state.postmatch?.mapScores || [])
+        .map((m) => ({ ...m }))
+        .sort((a, b) => a.mapNum - b.mapNum),
+      mvpVotingOpen: Boolean(state.postmatch?.mvpVotingOpen),
+      mvpVotes: Object.values(state.postmatch?.mvpVotes || {})
+        .map((v) => ({ ...v }))
+        .sort((a, b) => b.updatedAt - a.updatedAt),
+      finishedAt: state.postmatch?.finishedAt ?? null
     }
   };
 }
@@ -959,6 +1332,7 @@ module.exports = {
   AVATAR_PALETTE,
   ROLES,
   DRAFT_SEQUENCE,
+  VALID_PICKEM_SCORES,
   BO5_VETO_STEPS,
   DEMO_PLAYERS,
   resolvePickSides,
@@ -968,6 +1342,8 @@ module.exports = {
   getDraftPool,
   getUserRoleInRoom,
   canActAsTeam,
+  computeSeriesSummary,
+  computeMvpTally,
   createRoomState,
   joinOrReconnectUser,
   leaveUser,

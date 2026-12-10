@@ -211,6 +211,70 @@ body {
   border-radius: 999px 0 0 999px;
 }
 
+.pickem-progress {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background-color: rgba(245, 158, 11, 0.72);
+}
+
+.pickem-progress::-webkit-progress-bar {
+  background-color: rgba(245, 158, 11, 0.72);
+  border-radius: 999px;
+}
+
+.pickem-progress::-webkit-progress-value {
+  background-color: #38bdf8;
+  border-radius: 999px 0 0 999px;
+  transition: width 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pickem-progress::-moz-progress-bar {
+  background-color: #38bdf8;
+  border-radius: 999px 0 0 999px;
+}
+
+.pickem-progress-empty,
+.pickem-progress-empty::-webkit-progress-bar {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.pickem-progress-empty::-webkit-progress-value,
+.pickem-progress-empty::-moz-progress-bar {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+.mvp-vote-progress {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 5px;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.mvp-vote-progress::-webkit-progress-bar {
+  background-color: rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+}
+
+.mvp-vote-progress::-webkit-progress-value {
+  background: linear-gradient(90deg, #ff5500, #facc15);
+  border-radius: 999px;
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mvp-vote-progress::-moz-progress-bar {
+  background: linear-gradient(90deg, #ff5500, #facc15);
+  border-radius: 999px;
+}
+
 /* 地图 BAN 斜线纹路 */
 .ban-diagonal-hatch {
   background: repeating-linear-gradient(

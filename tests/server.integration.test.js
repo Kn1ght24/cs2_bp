@@ -377,6 +377,44 @@ test('真多人实时联机闭环与全链路安全策略集成验证', async (t
   assert.equal(summaryState.draft.teamA.length, 5);
   assert.equal(summaryState.draft.teamB.length, 5);
 
+  // 7.5. 观战席 Pick'Em 竞猜、房主赛后录分自动封盘与全端 MVP 投票同步
+  const specVoteAck = await specSock.emitAction('pickem:vote', {
+    winner: 'A',
+    seriesScore: '3-1'
+  });
+  assert.equal(specVoteAck.ok, true);
+  await hostSock.waitForState((s) => s.pickem.votes.some((v) => v.voterName === 'CasterObs' && v.seriesScore === '3-1'));
+
+  // 观战席不得越权录入赛后比分
+  const specScoreDenied = await specSock.emitAction('postmatch:setMapScore', {
+    mapNum: 1,
+    scoreA: 13,
+    scoreB: 7
+  });
+  assert.equal(specScoreDenied.ok, false);
+
+  // 房主依次录入 4 图比分（3:1），验证自动封盘锁定
+  assert.equal((await hostSock.emitAction('postmatch:setMapScore', { mapNum: 1, scoreA: 13, scoreB: 7 })).ok, true);
+  assert.equal((await hostSock.emitAction('postmatch:setMapScore', { mapNum: 2, scoreA: 9, scoreB: 13 })).ok, true);
+  assert.equal((await hostSock.emitAction('postmatch:setMapScore', { mapNum: 3, scoreA: 13, scoreB: 10 })).ok, true);
+  assert.equal((await hostSock.emitAction('postmatch:setMapScore', { mapNum: 4, scoreA: 13, scoreB: 6 })).ok, true);
+
+  const postmatchLockedState = await specSock.waitForState(
+    (s) => s.postmatch.mapScores.length === 4 && s.pickem.locked === true
+  );
+  assert.equal(postmatchLockedState.pickem.locked, true);
+
+  // 封盘后观战席尝试改票被拒绝
+  const specVoteAfterLock = await specSock.emitAction('pickem:vote', { winner: 'B' });
+  assert.equal(specVoteAfterLock.ok, false);
+
+  // 观战席与房主投出 MVP 并同步
+  const mvpTargetId = summaryState.draft.teamA[0];
+  assert.equal((await specSock.emitAction('postmatch:voteMvp', { playerId: mvpTargetId })).ok, true);
+  assert.equal((await hostSock.emitAction('postmatch:voteMvp', { playerId: mvpTargetId })).ok, true);
+  const mvpSynced = await capBSock.waitForState((s) => s.postmatch.mvpVotes.length === 2);
+  assert.equal(mvpSynced.postmatch.mvpVotes.every((v) => v.playerId === mvpTargetId), true);
+
   // 8. 刷新 /api/me 恢复会话与状态，以及退出销毁会话
   const refreshMe = await capBClient.request('/api/me');
   assert.equal(refreshMe.status, 200);

@@ -1,4 +1,9 @@
 import type {
+  MapScoreRecord,
+  MvpVote,
+  PickemOutcome,
+  PickemScoreOption,
+  PickemVote,
   Player,
   PublicRoomState,
   TeamKey,
@@ -62,6 +67,7 @@ export const ROLES = [
 ] as const;
 
 export const DRAFT_SEQUENCE: readonly TeamKey[] = ['A', 'B', 'B', 'A', 'A', 'B', 'B', 'A'];
+export const PICKEM_SCORE_OPTIONS: readonly PickemScoreOption[] = ['3-0', '3-1', '3-2'];
 
 export interface VetoStepConfig {
   index: number;
@@ -186,4 +192,255 @@ export function getMapVetoStatus(s: PublicRoomState, mapId: string): MapVetoStat
     return { status: 'DECIDER', data: s.veto.decider };
   }
   return { status: 'AVAILABLE', data: null };
+}
+
+export interface SeriesMapItem {
+  mapNum: number;
+  mapId: string;
+  isDecider: boolean;
+  pick: VetoPick | null;
+  decider: VetoDecider | null;
+  score: MapScoreRecord | null;
+}
+
+export function getSeriesMaps(s: PublicRoomState): SeriesMapItem[] {
+  const scoreByMapNum = new Map<number, MapScoreRecord>();
+  for (const rec of s.postmatch?.mapScores || []) {
+    scoreByMapNum.set(rec.mapNum, rec);
+  }
+
+  const list: SeriesMapItem[] = [];
+  const sortedPicks = [...(s.veto?.picks || [])].sort((a, b) => a.mapNum - b.mapNum);
+  for (const pick of sortedPicks) {
+    list.push({
+      mapNum: pick.mapNum,
+      mapId: pick.mapId,
+      isDecider: false,
+      pick,
+      decider: null,
+      score: scoreByMapNum.get(pick.mapNum) || null
+    });
+  }
+
+  if (s.veto?.decider) {
+    list.push({
+      mapNum: 5,
+      mapId: s.veto.decider.mapId,
+      isDecider: true,
+      pick: null,
+      decider: s.veto.decider,
+      score: scoreByMapNum.get(5) || null
+    });
+  }
+
+  return list;
+}
+
+export interface SeriesMapResultItem extends SeriesMapItem {
+  winner: TeamKey | null;
+}
+
+export interface SeriesSummary {
+  winsA: number;
+  winsB: number;
+  totalRoundsA: number;
+  totalRoundsB: number;
+  playedMaps: number;
+  seriesWinner: TeamKey | null;
+  winningScoreLabel: string | null;
+  mapResults: SeriesMapResultItem[];
+}
+
+export function computeSeriesSummary(s: PublicRoomState): SeriesSummary {
+  const maps = getSeriesMaps(s);
+  let winsA = 0;
+  let winsB = 0;
+  let totalRoundsA = 0;
+  let totalRoundsB = 0;
+  let playedMaps = 0;
+
+  const mapResults: SeriesMapResultItem[] = maps.map((item) => {
+    if (!item.score) {
+      return { ...item, winner: null };
+    }
+    playedMaps += 1;
+    totalRoundsA += item.score.scoreA;
+    totalRoundsB += item.score.scoreB;
+
+    let winner: TeamKey | null = null;
+    if (item.score.scoreA > item.score.scoreB) {
+      winsA += 1;
+      winner = 'A';
+    } else if (item.score.scoreB > item.score.scoreA) {
+      winsB += 1;
+      winner = 'B';
+    }
+    return { ...item, winner };
+  });
+
+  let seriesWinner: TeamKey | null = null;
+  if (winsA >= 3 && winsA > winsB) seriesWinner = 'A';
+  else if (winsB >= 3 && winsB > winsA) seriesWinner = 'B';
+
+  const winningScoreLabel = seriesWinner
+    ? `${Math.max(winsA, winsB)}-${Math.min(winsA, winsB)}`
+    : null;
+
+  return {
+    winsA,
+    winsB,
+    totalRoundsA,
+    totalRoundsB,
+    playedMaps,
+    seriesWinner,
+    winningScoreLabel,
+    mapResults
+  };
+}
+
+export function evaluatePickemVote(vote: PickemVote, summary: SeriesSummary): PickemOutcome {
+  if (!summary.seriesWinner) return 'PENDING';
+  if (vote.winner !== summary.seriesWinner) return 'MISS';
+  if (vote.seriesScore && summary.winningScoreLabel && vote.seriesScore === summary.winningScoreLabel) {
+    return 'EXACT';
+  }
+  return 'HIT';
+}
+
+export interface PickemStats {
+  totalVotes: number;
+  teamAVotes: number;
+  teamBVotes: number;
+  teamAPct: number;
+  teamBPct: number;
+  spectatorTotal: number;
+  spectatorAVotes: number;
+  spectatorBVotes: number;
+  spectatorAPct: number;
+  spectatorBPct: number;
+  exactCount: number;
+  hitCount: number;
+  missCount: number;
+}
+
+export function computePickemStats(s: PublicRoomState, summary?: SeriesSummary): PickemStats {
+  const votes = s.pickem?.votes || [];
+  const resolvedSummary = summary || computeSeriesSummary(s);
+
+  let teamAVotes = 0;
+  let teamBVotes = 0;
+  let spectatorAVotes = 0;
+  let spectatorBVotes = 0;
+  let exactCount = 0;
+  let hitCount = 0;
+  let missCount = 0;
+
+  for (const v of votes) {
+    if (v.winner === 'A') {
+      teamAVotes += 1;
+      if (v.isSpectator) spectatorAVotes += 1;
+    } else if (v.winner === 'B') {
+      teamBVotes += 1;
+      if (v.isSpectator) spectatorBVotes += 1;
+    }
+
+    const outcome = evaluatePickemVote(v, resolvedSummary);
+    if (outcome === 'EXACT') exactCount += 1;
+    else if (outcome === 'HIT') hitCount += 1;
+    else if (outcome === 'MISS') missCount += 1;
+  }
+
+  const totalVotes = teamAVotes + teamBVotes;
+  const spectatorTotal = spectatorAVotes + spectatorBVotes;
+  const teamAPct = totalVotes > 0 ? Math.round((teamAVotes / totalVotes) * 100) : 50;
+  const teamBPct = totalVotes > 0 ? 100 - teamAPct : 50;
+  const spectatorAPct =
+    spectatorTotal > 0 ? Math.round((spectatorAVotes / spectatorTotal) * 100) : 50;
+  const spectatorBPct = spectatorTotal > 0 ? 100 - spectatorAPct : 50;
+
+  return {
+    totalVotes,
+    teamAVotes,
+    teamBVotes,
+    teamAPct,
+    teamBPct,
+    spectatorTotal,
+    spectatorAVotes,
+    spectatorBVotes,
+    spectatorAPct,
+    spectatorBPct,
+    exactCount,
+    hitCount,
+    missCount
+  };
+}
+
+export interface MvpCandidateTally {
+  player: Player;
+  team: TeamKey;
+  votes: number;
+  pct: number;
+  voters: MvpVote[];
+}
+
+export interface MvpTally {
+  totalVotes: number;
+  maxVotes: number;
+  leaders: MvpCandidateTally[];
+  candidates: MvpCandidateTally[];
+  byPlayerId: Record<string, MvpCandidateTally>;
+}
+
+export function computeMvpTally(s: PublicRoomState): MvpTally {
+  const candidates: MvpCandidateTally[] = [];
+  const byPlayerId: Record<string, MvpCandidateTally> = {};
+  const votersByPlayer = new Map<string, MvpVote[]>();
+
+  const registerTeam = (ids: string[], team: TeamKey) => {
+    for (const id of ids) {
+      if (byPlayerId[id]) continue;
+      const player = getPlayer(s, id);
+      if (!player) continue;
+      const entry: MvpCandidateTally = {
+        player,
+        team,
+        votes: 0,
+        pct: 0,
+        voters: []
+      };
+      byPlayerId[id] = entry;
+      candidates.push(entry);
+      votersByPlayer.set(id, []);
+    }
+  };
+
+  registerTeam(s.draft?.teamA || [], 'A');
+  registerTeam(s.draft?.teamB || [], 'B');
+
+  let totalVotes = 0;
+  for (const vote of s.postmatch?.mvpVotes || []) {
+    const bucket = votersByPlayer.get(vote.playerId);
+    if (!bucket) continue;
+    bucket.push(vote);
+    totalVotes += 1;
+  }
+
+  let maxVotes = 0;
+  for (const entry of candidates) {
+    const voters = votersByPlayer.get(entry.player.id) || [];
+    entry.voters = voters;
+    entry.votes = voters.length;
+    entry.pct = totalVotes > 0 ? Math.round((entry.votes / totalVotes) * 100) : 0;
+    if (entry.votes > maxVotes) maxVotes = entry.votes;
+  }
+
+  const leaders = maxVotes > 0 ? candidates.filter((c) => c.votes === maxVotes) : [];
+
+  return {
+    totalVotes,
+    maxVotes,
+    leaders,
+    candidates,
+    byPlayerId
+  };
 }

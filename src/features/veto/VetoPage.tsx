@@ -1,5 +1,6 @@
 import { BO5_VETO_STEPS, canActAsTeam, getVetoTeam } from '../../constants/game';
 import { useMatchStore } from '../../store/useMatchStore';
+import { PickemPanel } from '../summary/PickemPanel';
 import { MapPillarCard } from './MapPillarCard';
 import { SidePickBanner } from './SidePickBanner';
 import { VetoHeader } from './VetoHeader';
@@ -32,6 +33,10 @@ export function VetoPage() {
           />
         ))}
       </div>
+
+      {serverState.draft.completed ? (
+        <PickemPanel state={serverState} userId={userId} compact />
+      ) : null}
     </section>
   );
 }

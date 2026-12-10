@@ -31,6 +31,48 @@ export interface Spectator {
   online: boolean;
   name: string;
   color: string;
+  avatarUrl?: string;
+}
+
+export type PickemScoreOption = '3-0' | '3-1' | '3-2';
+export type PickemOutcome = 'PENDING' | 'EXACT' | 'HIT' | 'MISS';
+
+export interface PickemVote {
+  userId: string;
+  voterName: string;
+  voterColor: string;
+  isSpectator: boolean;
+  winner: TeamKey;
+  seriesScore: PickemScoreOption | null;
+  updatedAt: number;
+}
+
+export interface PickemState {
+  locked: boolean;
+  spectatorOnly: boolean;
+  votes: PickemVote[];
+}
+
+export interface MapScoreRecord {
+  mapNum: number;
+  mapId: string;
+  scoreA: number;
+  scoreB: number;
+}
+
+export interface MvpVote {
+  voterUserId: string;
+  voterName: string;
+  isSpectator: boolean;
+  playerId: string;
+  updatedAt: number;
+}
+
+export interface PostmatchState {
+  mapScores: MapScoreRecord[];
+  mvpVotingOpen: boolean;
+  mvpVotes: MvpVote[];
+  finishedAt: number | null;
 }
 
 export interface DraftHistoryItem {
@@ -109,6 +151,8 @@ export interface PublicRoomState {
   activeMapIds: string[];
   draft: DraftState;
   veto: VetoState;
+  pickem: PickemState;
+  postmatch: PostmatchState;
 }
 
 export interface MeResponse {

@@ -49,7 +49,10 @@ export function TopBar() {
   const rm = role ? ROLE_META[role] : ROLE_META.spectator;
 
   const myPlayer = serverState?.players.find((p) => p.ownerUserId === userId) || null;
-  const displayName = myPlayer?.name || 'PLAYER';
+  const mySpectator = serverState?.spectators.find((s) => s.userId === userId) || null;
+  const displayName = myPlayer?.name || mySpectator?.name || 'SPECTATOR';
+  const displayColor = myPlayer?.color || mySpectator?.color;
+  const displayAvatar = myPlayer?.avatarUrl || mySpectator?.avatarUrl;
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/8 bg-[#0b0c10]/90 backdrop-blur-md">
@@ -153,8 +156,8 @@ export function TopBar() {
               <div className="hidden sm:flex items-center gap-2 rounded-lg border border-white/10 bg-[#12141b] py-1 pl-1.5 pr-2.5">
                 <Avatar
                   name={displayName}
-                  color={myPlayer?.color}
-                  avatarUrl={myPlayer?.avatarUrl}
+                  color={displayColor}
+                  avatarUrl={displayAvatar}
                   size="sm"
                 />
                 <div className="leading-tight">

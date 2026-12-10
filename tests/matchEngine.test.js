@@ -6,6 +6,8 @@ const {
   resolvePickSides,
   getDraftPool,
   getUserRoleInRoom,
+  computeSeriesSummary,
+  computeMvpTally,
   createRoomState,
   joinOrReconnectUser,
   leaveUser,
@@ -228,4 +230,132 @@ test('多人进房认领预导入槽位、满员入观战、玩家编辑自身�
   assert.equal(pub.onlineCount, 2);
   assert.equal(pub.spectatorCount, 1);
   assert.equal('passwordHash' in pub, false);
+});
+
+test("观战席 Pick'Em 胜负竞猜：选人前后限制、模式切换、白名单校验与封盘锁定", () => {
+  const state = setupTenPlayerRoom();
+  joinOrReconnectUser(state, { userId: 'u_spec1', nickname: 'CasterOne', avatarColor: '#a855f7', avatarUrl: '' });
+  joinOrReconnectUser(state, { userId: 'u_spec2', nickname: 'CasterTwo', avatarColor: '#22c55e', avatarUrl: '' });
+
+  // 选人未完成前禁止投票
+  assert.equal(applyAction(state, 'u_spec1', 'pickem:vote', { winner: 'A', seriesScore: '3-1' }).ok, false);
+
+  // 完成选人后开放竞猜
+  assert.equal(applyAction(state, 'u_host', 'draft:autoComplete').ok, true);
+
+  // 非法参数与非房间成员校验
+  assert.equal(applyAction(state, 'u_outsider', 'pickem:vote', { winner: 'A' }).ok, false);
+  assert.equal(applyAction(state, 'u_spec1', 'pickem:vote', { winner: 'C' }).ok, false);
+  assert.equal(applyAction(state, 'u_spec1', 'pickem:vote', { winner: 'A', seriesScore: '4-0' }).ok, false);
+  assert.equal(applyAction(state, 'u_spec1', 'pickem:vote', { winner: 'A', seriesScore: '<script>' }).ok, false);
+
+  // 观战席与队员均可正常投票，且同用户改票按 userId 去重
+  assert.equal(applyAction(state, 'u_spec1', 'pickem:vote', { winner: 'A', seriesScore: '3-2' }).ok, true);
+  assert.equal(applyAction(state, 'u_spec1', 'pickem:vote', { winner: 'B', seriesScore: '3-1' }).ok, true);
+  assert.equal(applyAction(state, 'u_p3', 'pickem:vote', { winner: 'A' }).ok, true);
+
+  let pub = getPublicState(state, ['u_host', 'u_spec1', 'u_p3']);
+  assert.equal(pub.pickem.votes.length, 2);
+  const spec1Vote = pub.pickem.votes.find((v) => v.userId === 'u_spec1');
+  assert.equal(spec1Vote.winner, 'B');
+  assert.equal(spec1Vote.seriesScore, '3-1');
+  assert.equal(spec1Vote.isSpectator, true);
+
+  // 非房主不得切换模式或封盘
+  assert.equal(applyAction(state, 'u_spec1', 'pickem:setMode', { spectatorOnly: true }).ok, false);
+  assert.equal(applyAction(state, 'u_spec1', 'pickem:toggleLock', { locked: true }).ok, false);
+
+  // 房主开启仅观战席模式后，队员无法新投/改票，观战席仍可投
+  assert.equal(applyAction(state, 'u_host', 'pickem:setMode', { spectatorOnly: true }).ok, true);
+  assert.equal(applyAction(state, 'u_p3', 'pickem:vote', { winner: 'B' }).ok, false);
+  assert.equal(applyAction(state, 'u_spec2', 'pickem:vote', { winner: 'A', seriesScore: '3-0' }).ok, true);
+
+  // 房主封盘后所有人均不可改票
+  assert.equal(applyAction(state, 'u_host', 'pickem:toggleLock', { locked: true }).ok, true);
+  assert.equal(applyAction(state, 'u_spec2', 'pickem:vote', { winner: 'B' }).ok, false);
+
+  // 重置对局后应清空所有 Pick'Em 数据
+  assert.equal(applyAction(state, 'u_host', 'match:reset').ok, true);
+  pub = getPublicState(state, ['u_host']);
+  assert.equal(pub.pickem.votes.length, 0);
+  assert.equal(pub.pickem.locked, false);
+  assert.equal(pub.pickem.spectatorOnly, false);
+});
+
+test('赛后比分录入、BO5 决胜自动封盘与赛后 MVP 投票统计', () => {
+  const state = setupTenPlayerRoom();
+  joinOrReconnectUser(state, { userId: 'u_spec', nickname: 'ObsJudge', avatarColor: '#a855f7', avatarUrl: '' });
+  applyAction(state, 'u_host', 'draft:autoComplete');
+
+  // 未完成 Veto 前不得录比分与投 MVP
+  assert.equal(applyAction(state, 'u_host', 'postmatch:setMapScore', { mapNum: 1, scoreA: 13, scoreB: 9 }).ok, false);
+  assert.equal(applyAction(state, 'u_spec', 'postmatch:voteMvp', { playerId: state.draft.teamA[0] }).ok, false);
+
+  // 走完 BO5 Veto
+  applyAction(state, 'u_host', 'veto:start');
+  for (let i = 0; i < 6; i += 1) {
+    applyAction(state, 'u_host', 'veto:map', { mapId: state.activeMapIds[i] }, { force: true });
+    if (i >= 2) applyAction(state, 'u_host', 'veto:side', { side: 'CT' }, { force: true });
+  }
+  assert.equal(state.veto.completed, true);
+
+  // 非房主不得录入比分或锁定 MVP 投票
+  assert.equal(applyAction(state, 'u_spec', 'postmatch:setMapScore', { mapNum: 1, scoreA: 13, scoreB: 8 }).ok, false);
+  assert.equal(applyAction(state, 'u_spec', 'postmatch:toggleMvpVoting', { open: false }).ok, false);
+
+  // 非法比分与非法场次编号被拒
+  assert.equal(applyAction(state, 'u_host', 'postmatch:setMapScore', { mapNum: 6, scoreA: 13, scoreB: 8 }).ok, false);
+  assert.equal(applyAction(state, 'u_host', 'postmatch:setMapScore', { mapNum: 1, scoreA: -1, scoreB: 13 }).ok, false);
+  assert.equal(applyAction(state, 'u_host', 'postmatch:setMapScore', { mapNum: 1, scoreA: 13.5, scoreB: 9 }).ok, false);
+  assert.equal(applyAction(state, 'u_host', 'postmatch:setMapScore', { mapNum: 1, scoreA: 100, scoreB: 9 }).ok, false);
+  assert.equal(applyAction(state, 'u_host', 'postmatch:setMapScore', { mapNum: 1, scoreA: 13, scoreB: '' }).ok, false);
+
+  // 观战席赛前投票
+  assert.equal(applyAction(state, 'u_spec', 'pickem:vote', { winner: 'A', seriesScore: '3-1' }).ok, true);
+
+  // 房主录入 4 张图比分（A 3:1 获胜），应自动锁定 Pick'Em 并设置 finishedAt
+  assert.equal(applyAction(state, 'u_host', 'postmatch:setMapScore', { mapNum: 1, scoreA: 13, scoreB: 8 }).ok, true);
+  assert.equal(applyAction(state, 'u_host', 'postmatch:setMapScore', { mapNum: 2, scoreA: 11, scoreB: 13 }).ok, true);
+  assert.equal(applyAction(state, 'u_host', 'postmatch:setMapScore', { mapNum: 3, scoreA: 16, scoreB: 14 }).ok, true);
+  assert.equal(state.pickem.locked, false);
+
+  const winRes = applyAction(state, 'u_host', 'postmatch:setMapScore', { mapNum: 4, scoreA: 13, scoreB: 5 });
+  assert.equal(winRes.ok, true);
+  assert.equal(state.pickem.locked, true);
+  assert.ok(typeof state.postmatch.finishedAt === 'number' && state.postmatch.finishedAt > 0);
+
+  const summary = computeSeriesSummary(state);
+  assert.equal(summary.winsA, 3);
+  assert.equal(summary.winsB, 1);
+  assert.equal(summary.totalRoundsA, 53);
+  assert.equal(summary.totalRoundsB, 40);
+  assert.equal(summary.seriesWinner, 'A');
+  assert.equal(summary.winningScoreLabel, '3-1');
+
+  // 清除第 4 图后应撤销胜者与完成时间
+  assert.equal(applyAction(state, 'u_host', 'postmatch:setMapScore', { mapNum: 4, scoreA: null, scoreB: null }).ok, true);
+  assert.equal(computeSeriesSummary(state).seriesWinner, null);
+  assert.equal(state.postmatch.finishedAt, null);
+
+  // MVP 投票：白名单校验、改票与并列第一统计
+  const starA = state.draft.teamA[0];
+  const starB = state.draft.teamB[0];
+  assert.equal(applyAction(state, 'u_spec', 'postmatch:voteMvp', { playerId: 'non_existent' }).ok, false);
+  assert.equal(applyAction(state, 'u_spec', 'postmatch:voteMvp', { playerId: starB }).ok, true);
+  assert.equal(applyAction(state, 'u_spec', 'postmatch:voteMvp', { playerId: starA }).ok, true);
+  assert.equal(applyAction(state, 'u_host', 'postmatch:voteMvp', { playerId: starB }).ok, true);
+
+  let tally = computeMvpTally(state);
+  assert.equal(tally.totalVotes, 2);
+  assert.equal(tally.maxVotes, 1);
+  assert.deepEqual(tally.leaders.sort(), [starA, starB].sort());
+
+  // 再投一票打破并列，随后房主锁定 MVP 投票
+  assert.equal(applyAction(state, 'u_capB', 'postmatch:voteMvp', { playerId: starA }).ok, true);
+  tally = computeMvpTally(state);
+  assert.equal(tally.totalVotes, 3);
+  assert.deepEqual(tally.leaders, [starA]);
+
+  assert.equal(applyAction(state, 'u_host', 'postmatch:toggleMvpVoting', { open: false }).ok, true);
+  assert.equal(applyAction(state, 'u_host', 'postmatch:voteMvp', { playerId: starB }).ok, false);
 });
