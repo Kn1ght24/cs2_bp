@@ -11,6 +11,33 @@
 7. **赛后比分导出与 MVP 投票**：房主可逐图录入回合比分，系统自动判定 BO5 总比分与冠军归属，支持全员/观战席参与赛后 MVP 投票，并可一键复制赛后战报文本或导出下载完整战报 JSON。
 8. **现代前端架构 & 零外部 CDN 安全加固**：采用 React + Vite + TypeScript + Tailwind CSS v4 构建，字体、图标与地图资源全本地打包；坚持零内联样式与脚本、房间密码 scrypt 加盐哈希、CSRF Token、请求限流与最严 CSP 安全响应头。
 
+## 界面预览
+
+### 01 · 进入房间
+支持自定义玩家 ID 与头像、一键生成随机房号与密码，以及通过房间号/密码或邀请链接实时加入房间。
+
+![进入房间](./docs/screenshots/01_login_desktop.png)
+
+### 02 · 房间大厅
+10 人席位与身份管理、双队长指定、3D 抛硬币决选人与 BP 先手，支持一键复制邀请链接与自定义地图池。
+
+![房间大厅与 10 人席位网格](./docs/screenshots/02_lobby_desktop.png)
+
+### 03 · 5EPL 队长选人
+严格遵循 `1-2-2-2-1` 蛇形选人轮次与 30 秒倒计时，支持按位置筛选队员并实时对比双队均分。
+
+![5EPL 队长蛇形选人](./docs/screenshots/03_draft_desktop.png)
+
+### 04 · Major BO5 地图 BP
+内置暗黑电竞氛围地图底图，完整执行 `Ban-Ban-Pick×4-Decider` 七图立柱流程、逐图 CT/T 选边与图 5 决边规则配置。
+
+![Major BO5 地图 BP](./docs/screenshots/04_veto_done_desktop.png)
+
+### 05 · 赛前对阵总览
+清晰展示双队完整阵容、ELO 均分差与 BO5 五图赛程，支持一键复制赛程公告或导出 JSON。
+
+![赛前对阵总览](./docs/screenshots/05_summary_desktop.png)
+
 ## 环境要求与本地运行
 
 环境要求：`Node.js >= 20`（推荐 22 / 24）。
