@@ -1,4 +1,4 @@
-import { COLOR_CLASS_MAP, PREFS_KEY, ROOM_ID_RE } from '../constants/game';
+import { COLOR_CLASS_MAP, INVITE_TOKEN_RE, PREFS_KEY, ROOM_ID_RE } from '../constants/game';
 
 export interface StoredPrefs {
   nickname: string;
@@ -26,6 +26,11 @@ export function generateRoomPassword(): string {
 export function sanitizeRoomParam(raw: string | null | undefined): string {
   const cleaned = String(raw || '').trim().toUpperCase();
   return ROOM_ID_RE.test(cleaned) ? cleaned : '';
+}
+
+export function sanitizeInviteParam(raw: string | null | undefined): string {
+  const cleaned = String(raw || '').trim();
+  return INVITE_TOKEN_RE.test(cleaned) ? cleaned : '';
 }
 
 export function loadPrefs(): StoredPrefs {

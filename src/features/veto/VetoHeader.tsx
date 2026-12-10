@@ -1,4 +1,10 @@
-import { ArrowCounterClockwise, ArrowRight } from '@phosphor-icons/react';
+import {
+  ArrowCounterClockwise,
+  ArrowRight,
+  Play,
+  SlidersHorizontal,
+  Snowflake
+} from '@phosphor-icons/react';
 import { BO5_VETO_STEPS, getTeamName, getVetoTeam } from '../../constants/game';
 import { useMatchStore } from '../../store/useMatchStore';
 import type { PublicRoomState, TeamKey } from '../../types/match';
@@ -6,11 +12,14 @@ import type { PublicRoomState, TeamKey } from '../../types/match';
 interface VetoHeaderProps {
   state: PublicRoomState;
   isHost: boolean;
+  isAdmin?: boolean;
   activeTeam: TeamKey | null;
 }
 
-export function VetoHeader({ state, isHost, activeTeam }: VetoHeaderProps) {
+export function VetoHeader({ state, isHost, isAdmin = false, activeTeam }: VetoHeaderProps) {
   const sendAction = useMatchStore((s) => s.sendAction);
+  const openModal = useMatchStore((s) => s.openModal);
+  const setAdminDrawerOpen = useMatchStore((s) => s.setAdminDrawerOpen);
   const currStep = BO5_VETO_STEPS[state.veto.stepIndex] || null;
   const pending = state.veto.awaitingSide;
 
@@ -82,6 +91,60 @@ export function VetoHeader({ state, isHost, activeTeam }: VetoHeaderProps) {
               <span>对阵总览</span>
               <ArrowRight size={14} weight="bold" />
             </button>
+          ) : null}
+
+          {isAdmin ? (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  void sendAction('admin:toggleFreeze', { frozen: !state.adminControl.frozen })
+                }
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  state.adminControl.frozen
+                    ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                    : 'border-rose-500/45 bg-rose-500/12 text-rose-200 hover:bg-rose-500/25'
+                }`}
+              >
+                {state.adminControl.frozen ? (
+                  <>
+                    <Play size={12} weight="fill" />
+                    <span>解冻</span>
+                  </>
+                ) : (
+                  <>
+                    <Snowflake size={12} weight="fill" />
+                    <span>冻结</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  openModal({
+                    kind: 'confirm',
+                    title: '仅重置 BO5 地图 BP',
+                    message: '保留 5v5 阵容与 Pick\'Em，仅清空地图 Ban/Pick 记录重选地图？',
+                    confirmLabel: '仅重 BP',
+                    danger: true,
+                    onConfirm: async () => {
+                      await sendAction('admin:resetVetoOnly');
+                    }
+                  })
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-purple-400/45 bg-purple-500/14 px-2.5 py-1.5 text-xs font-semibold text-purple-200 hover:bg-purple-500/25 cursor-pointer"
+              >
+                <span>仅重 BP</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdminDrawerOpen(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-purple-400/45 bg-purple-500/20 px-2.5 py-1.5 text-xs font-bold text-purple-100 hover:bg-purple-500/35 cursor-pointer"
+              >
+                <SlidersHorizontal size={12} weight="bold" />
+                <span>干涉台</span>
+              </button>
+            </>
           ) : null}
         </div>
       </div>

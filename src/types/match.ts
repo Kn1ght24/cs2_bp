@@ -1,9 +1,56 @@
 export type Phase = 'lobby' | 'draft' | 'veto' | 'summary';
 export type NavPhase = 'login' | Phase;
-export type UserRole = 'host' | 'captainA' | 'captainB' | 'player' | 'spectator';
+export type UserRole = 'admin' | 'host' | 'captainA' | 'captainB' | 'player' | 'spectator';
 export type TeamKey = 'A' | 'B';
 export type SideChoice = 'CT' | 'T';
 export type DeciderSideMode = 'KNIFE' | 'A_CT' | 'A_T';
+
+export interface AdminProfile {
+  userId: string;
+  online: boolean;
+  name: string;
+  color: string;
+  avatarUrl?: string;
+}
+
+export interface BannedUser {
+  id: string;
+  userId: string | null;
+  name: string;
+  reason: string;
+  bannedAt: number;
+}
+
+export interface AdminControlState {
+  frozen: boolean;
+  frozenReason: string;
+  roomLocked: boolean;
+  refereeBanner: string;
+  bannedUsers: BannedUser[];
+}
+
+export interface AuditLogItem {
+  id: string;
+  ts: number;
+  actorUserId: string | null;
+  actorName: string;
+  action: string;
+  detail: string;
+}
+
+export interface GlobalRoomSummary {
+  roomId: string;
+  title: string;
+  phase: Phase;
+  playerCount: number;
+  onlineCount: number;
+  spectatorCount: number;
+  adminCount: number;
+  roomLocked: boolean;
+  frozen: boolean;
+  createdAt: number;
+  lastActiveAt: number;
+}
 
 export interface RoomMeta {
   title: string;
@@ -139,6 +186,10 @@ export interface PublicRoomState {
   roomId: string;
   phase: Phase;
   hostUserId: string | null;
+  admins: AdminProfile[];
+  adminUserIds: string[];
+  adminControl: AdminControlState;
+  auditLog: AuditLogItem[];
   room: RoomMeta;
   players: Player[];
   spectators: Spectator[];
@@ -159,6 +210,8 @@ export interface MeResponse {
   ok: boolean;
   csrfToken: string;
   authenticated: boolean;
+  isAdmin: boolean;
+  adminEnabled: boolean;
   userId: string | null;
   roomId: string | null;
   role: UserRole | null;
@@ -171,15 +224,39 @@ export interface EnterRoomPayload {
   nickname: string;
   avatarColor: string;
   avatarUrl: string;
+  adminKey?: string;
+  joinAsReferee?: boolean;
+  inviteToken?: string;
 }
 
 export interface EnterRoomResponse {
   ok: boolean;
   created: boolean;
+  isAdmin: boolean;
   userId: string;
   roomId: string;
   role: UserRole;
   state: PublicRoomState;
+}
+
+export interface AdminAuthResponse {
+  ok: boolean;
+  isAdmin: boolean;
+  role: UserRole | null;
+  state: PublicRoomState | null;
+}
+
+export interface GlobalRoomsResponse {
+  ok: boolean;
+  rooms: GlobalRoomSummary[];
+}
+
+export interface CreateInviteResponse {
+  ok: boolean;
+  token: string;
+  expiresAt: number;
+  maxUses: number;
+  targetPlayerId: string | null;
 }
 
 export interface ActionAck {
@@ -214,5 +291,14 @@ export type ModalState =
     }
   | {
       kind: 'mapPool';
+    }
+  | {
+      kind: 'adminAuth';
+    }
+  | {
+      kind: 'auditLog';
+    }
+  | {
+      kind: 'globalRooms';
     }
   | null;

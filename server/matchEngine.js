@@ -5,6 +5,15 @@ const {
   sanitizeAvatarUrl,
   clampElo
 } = require('./security');
+const {
+  createEmptyAdminControl,
+  ensureAdminStructures,
+  isRoomAdminUser,
+  resolveActorDisplayName,
+  appendAuditLog,
+  isUserBanned,
+  applyAdminAction
+} = require('./adminActions');
 
 const ALL_CS2_MAPS = [
   { id: 'de_mirage', name: 'MIRAGE', cn: '荒漠迷城', activeDefault: true },
@@ -131,6 +140,15 @@ function resolveRoomMemberProfile(state, userId) {
       name: player.name,
       color: player.color,
       isSpectator: false
+    };
+  }
+  const admin = (state.admins || []).find((a) => a.userId === userId);
+  if (admin) {
+    return {
+      userId,
+      name: admin.name,
+      color: admin.color,
+      isSpectator: true
     };
   }
   const spec = state.spectators.find((s) => s.userId === userId);
@@ -307,8 +325,9 @@ function getDraftPool(state) {
   return state.players.filter((p) => !picked.has(p.id));
 }
 
-function getUserRoleInRoom(state, userId) {
+function getUserRoleInRoom(state, userId, { isAdmin = false } = {}) {
   if (!userId) return 'spectator';
+  if (isAdmin || isRoomAdminUser(state, userId)) return 'admin';
   if (state.hostUserId === userId) return 'host';
   const owned = state.players.find((p) => p.ownerUserId === userId);
   if (owned) {
@@ -319,8 +338,11 @@ function getUserRoleInRoom(state, userId) {
   return 'spectator';
 }
 
-function canActAsTeam(state, userId, teamKey) {
+function canActAsTeam(state, userId, teamKey, { isAdmin = false } = {}) {
   if (!userId || (teamKey !== 'A' && teamKey !== 'B')) return false;
+  const userIsAdmin = Boolean(isAdmin || isRoomAdminUser(state, userId));
+  if (userIsAdmin) return true;
+  if (state.adminControl?.frozen) return false;
   if (state.hostUserId === userId) return true;
   const capId = state.captains[teamKey];
   if (!capId) return false;
@@ -366,52 +388,97 @@ function reconcileCaptains(state) {
   }
 }
 
-function createRoomState({ roomId, hostUser }) {
-  const cleanNick = sanitizeText(hostUser.nickname, 24) || 'Host';
+function createRoomState({ roomId, hostUser, isAdmin = false, joinAsReferee = false }) {
+  const cleanNick = sanitizeText(hostUser.nickname, 24) || (isAdmin ? 'Referee' : 'Host');
   const color = sanitizeColor(hostUser.avatarColor, AVATAR_PALETTE[0]);
   const avatarUrl = sanitizeAvatarUrl(hostUser.avatarUrl) || '';
 
-  const hostPlayer = {
-    id: 'p_1',
-    ownerUserId: hostUser.userId,
-    name: cleanNick,
-    elo: 2200,
-    role: ROLES[0],
-    color,
-    avatarUrl
-  };
+  const adminSeat = Boolean(isAdmin && joinAsReferee);
+  const admins = isAdmin
+    ? [{ userId: hostUser.userId, name: cleanNick, color, avatarUrl }]
+    : [];
 
-  return {
+  const hostPlayer = adminSeat
+    ? null
+    : {
+        id: 'p_1',
+        ownerUserId: hostUser.userId,
+        name: cleanNick,
+        elo: 2200,
+        role: ROLES[0],
+        color,
+        avatarUrl
+      };
+
+  const state = {
     version: 1,
     roomId,
     phase: 'lobby',
     hostUserId: hostUser.userId,
+    admins,
+    adminControl: createEmptyAdminControl(),
+    auditLog: [],
     room: {
       title: 'CS2 INHOUSE // GRAND FINAL BO5',
-      teamAName: `TEAM ${cleanNick.toUpperCase()}`,
+      teamAName: hostPlayer ? `TEAM ${cleanNick.toUpperCase()}` : 'TEAM A',
       teamBName: 'TEAM B',
       firstPickTeam: 'A',
       firstVetoTeam: 'A',
       coinResult: null,
       coinFlippedAt: 0
     },
-    players: [hostPlayer],
+    players: hostPlayer ? [hostPlayer] : [],
     spectators: [],
-    captains: { A: hostPlayer.id, B: null },
+    captains: { A: hostPlayer ? hostPlayer.id : null, B: null },
     activeMapIds: ALL_CS2_MAPS.filter((m) => m.activeDefault).map((m) => m.id),
     draft: createEmptyDraft(),
     veto: createEmptyVeto(),
     pickem: createEmptyPickem(),
     postmatch: createEmptyPostmatch(),
-    nextPlayerSeq: 2
+    nextPlayerSeq: hostPlayer ? 2 : 1
   };
+
+  if (isAdmin) {
+    appendAuditLog(
+      state,
+      hostUser.userId,
+      cleanNick,
+      '创建房间',
+      adminSeat ? '以独立超级裁判席创建房间（不占参赛席位）' : '以管理员身份创建并入座参赛席'
+    );
+  }
+
+  return state;
 }
 
-function joinOrReconnectUser(state, { userId, nickname, avatarColor, avatarUrl }) {
-  const cleanNick = sanitizeText(nickname, 24) || 'Player';
+function joinOrReconnectUser(
+  state,
+  {
+    userId,
+    nickname,
+    avatarColor,
+    avatarUrl,
+    isAdmin = false,
+    joinAsReferee = false,
+    targetPlayerId = null
+  }
+) {
+  ensureAdminStructures(state);
+  const cleanNick = sanitizeText(nickname, 24) || (isAdmin ? 'Referee' : 'Player');
   const color = sanitizeColor(avatarColor, AVATAR_PALETTE[state.players.length % AVATAR_PALETTE.length]);
   const cleanAvatar = sanitizeAvatarUrl(avatarUrl);
   const finalAvatar = cleanAvatar === null ? '' : cleanAvatar;
+
+  if (isAdmin) {
+    const existingAdmin = state.admins.find((a) => a.userId === userId);
+    if (existingAdmin) {
+      existingAdmin.name = cleanNick;
+      existingAdmin.color = color;
+      if (finalAvatar) existingAdmin.avatarUrl = finalAvatar;
+    } else {
+      state.admins.push({ userId, name: cleanNick, color, avatarUrl: finalAvatar });
+    }
+  }
 
   // 1. 同一用户重连或更新档案
   const owned = state.players.find((p) => p.ownerUserId === userId);
@@ -429,13 +496,31 @@ function joinOrReconnectUser(state, { userId, nickname, avatarColor, avatarUrl }
     state.spectators = state.spectators.filter((s) => s.userId !== userId);
     syncMemberVoteProfiles(state, userId, { name: cleanNick, color, isSpectator: false });
     state.version += 1;
-    return { role: getUserRoleInRoom(state, userId), claimedPlayerId: owned.id, spectator: false };
+    return {
+      role: getUserRoleInRoom(state, userId, { isAdmin }),
+      claimedPlayerId: owned.id,
+      spectator: false
+    };
   }
 
-  // 2. 认领房主预导入/示例列表中尚未绑定真实用户的同名槽位
-  const claimable = state.players.find(
-    (p) => !p.ownerUserId && p.name.toLowerCase() === cleanNick.toLowerCase()
-  );
+  // 1.5 管理员选择以独立裁判席空降时，不占用 10 人参赛坑也不归入普通观战席
+  if (isAdmin && joinAsReferee) {
+    state.spectators = state.spectators.filter((s) => s.userId !== userId);
+    syncMemberVoteProfiles(state, userId, { name: cleanNick, color, isSpectator: true });
+    appendAuditLog(state, userId, cleanNick, '裁判空降', `${cleanNick} 以独立超级裁判席进入房间`);
+    state.version += 1;
+    return { role: 'admin', claimedPlayerId: null, spectator: false, referee: true };
+  }
+
+  // 2. 定向邀请指定槽位或认领房主预导入/示例列表中尚未绑定真实用户的同名槽位
+  const targetedSlot = targetPlayerId
+    ? state.players.find((p) => p.id === targetPlayerId && !p.ownerUserId)
+    : null;
+  const claimable =
+    targetedSlot ||
+    state.players.find(
+      (p) => !p.ownerUserId && p.name.toLowerCase() === cleanNick.toLowerCase()
+    );
   if (claimable) {
     claimable.ownerUserId = userId;
     claimable.name = cleanNick;
@@ -444,7 +529,11 @@ function joinOrReconnectUser(state, { userId, nickname, avatarColor, avatarUrl }
     state.spectators = state.spectators.filter((s) => s.userId !== userId);
     syncMemberVoteProfiles(state, userId, { name: cleanNick, color, isSpectator: false });
     state.version += 1;
-    return { role: getUserRoleInRoom(state, userId), claimedPlayerId: claimable.id, spectator: false };
+    return {
+      role: getUserRoleInRoom(state, userId, { isAdmin }),
+      claimedPlayerId: claimable.id,
+      spectator: false
+    };
   }
 
   // 3. 大厅未满 10 人且未开选时直接占座
@@ -472,7 +561,19 @@ function joinOrReconnectUser(state, { userId, nickname, avatarColor, avatarUrl }
     state.spectators = state.spectators.filter((s) => s.userId !== userId);
     syncMemberVoteProfiles(state, userId, { name: cleanNick, color, isSpectator: false });
     state.version += 1;
-    return { role: getUserRoleInRoom(state, userId), claimedPlayerId: newPlayer.id, spectator: false };
+    return {
+      role: getUserRoleInRoom(state, userId, { isAdmin }),
+      claimedPlayerId: newPlayer.id,
+      spectator: false
+    };
+  }
+
+  // 管理员在满员或开赛后即使未勾选裁判席也安全落座裁判席而非普通观战席
+  if (isAdmin) {
+    state.spectators = state.spectators.filter((s) => s.userId !== userId);
+    syncMemberVoteProfiles(state, userId, { name: cleanNick, color, isSpectator: true });
+    state.version += 1;
+    return { role: 'admin', claimedPlayerId: null, spectator: false, referee: true };
   }
 
   // 4. 满员或开赛后加入观战席
@@ -486,12 +587,61 @@ function joinOrReconnectUser(state, { userId, nickname, avatarColor, avatarUrl }
   }
   syncMemberVoteProfiles(state, userId, { name: cleanNick, color, isSpectator: true });
   state.version += 1;
-  return { role: getUserRoleInRoom(state, userId), claimedPlayerId: null, spectator: true };
+  return { role: getUserRoleInRoom(state, userId, { isAdmin }), claimedPlayerId: null, spectator: true };
+}
+
+function promoteUserToAdmin(state, userId) {
+  ensureAdminStructures(state);
+  if (!userId) return null;
+  const profile = resolveRoomMemberProfile(state, userId);
+  const name = profile?.name || 'Admin';
+  const color = profile?.color || AVATAR_PALETTE[0];
+  const player = state.players.find((p) => p.ownerUserId === userId);
+  const spec = state.spectators.find((s) => s.userId === userId);
+  const avatarUrl = player?.avatarUrl || spec?.avatarUrl || '';
+
+  const existing = state.admins.find((a) => a.userId === userId);
+  if (existing) {
+    existing.name = name;
+    existing.color = color;
+    if (avatarUrl) existing.avatarUrl = avatarUrl;
+  } else {
+    state.admins.push({ userId, name, color, avatarUrl });
+  }
+  state.spectators = state.spectators.filter((s) => s.userId !== userId);
+  appendAuditLog(state, userId, name, '房内密钥提权', `${name} 通过管理员密钥在房内激活超级裁判权限`);
+  state.version += 1;
+  return existing || state.admins[state.admins.length - 1];
+}
+
+function demoteUserFromAdmin(state, userId) {
+  ensureAdminStructures(state);
+  if (!userId) return;
+  const adminEntry = state.admins.find((a) => a.userId === userId);
+  if (!adminEntry) return;
+  state.admins = state.admins.filter((a) => a.userId !== userId);
+
+  const ownsPlayer = state.players.some((p) => p.ownerUserId === userId);
+  if (!ownsPlayer) {
+    const existsSpec = state.spectators.some((s) => s.userId === userId);
+    if (!existsSpec) {
+      state.spectators.push({
+        userId,
+        name: adminEntry.name,
+        color: adminEntry.color,
+        avatarUrl: adminEntry.avatarUrl || ''
+      });
+    }
+  }
+  appendAuditLog(state, userId, adminEntry.name, '退出管理员模式', `${adminEntry.name} 已撤销本会话管理员权限`);
+  state.version += 1;
 }
 
 function leaveUser(state, userId, onlineUserIds = []) {
+  ensureAdminStructures(state);
   const onlineSet = new Set(onlineUserIds);
   onlineSet.delete(userId);
+  state.admins = state.admins.filter((a) => a.userId !== userId);
   state.spectators = state.spectators.filter((s) => s.userId !== userId);
 
   const owned = state.players.find((p) => p.ownerUserId === userId);
@@ -505,9 +655,12 @@ function leaveUser(state, userId, onlineUserIds = []) {
   }
 
   if (state.hostUserId === userId) {
+    const nextOnlineAdmin = state.admins.find((a) => onlineSet.has(a.userId));
     const nextOnlinePlayer = state.players.find((p) => p.ownerUserId && onlineSet.has(p.ownerUserId));
     const nextOnlineSpec = state.spectators.find((s) => onlineSet.has(s.userId));
-    if (nextOnlinePlayer) {
+    if (nextOnlineAdmin) {
+      state.hostUserId = nextOnlineAdmin.userId;
+    } else if (nextOnlinePlayer) {
       state.hostUserId = nextOnlinePlayer.ownerUserId;
     } else if (nextOnlineSpec) {
       state.hostUserId = nextOnlineSpec.userId;
@@ -520,14 +673,19 @@ function leaveUser(state, userId, onlineUserIds = []) {
   state.version += 1;
 }
 
-function executeDraftPick(state, actorUserId, playerId, { force = false } = {}) {
+function executeDraftPick(state, actorUserId, playerId, { force = false, isAdmin = false } = {}) {
   if (!state.draft.started) return { ok: false, message: '选人尚未开始' };
   if (state.draft.completed) return { ok: false, message: '选人已完成' };
+
+  const actorIsAdmin = Boolean(isAdmin || isRoomAdminUser(state, actorUserId));
+  if (!force && !actorIsAdmin && state.adminControl?.frozen) {
+    return { ok: false, message: '裁判已冻结比赛流程，请等待恢复后再选人' };
+  }
 
   const turnTeam = getDraftTurnTeam(state, state.draft.stepIndex);
   if (!turnTeam) return { ok: false, message: '选人步数异常' };
 
-  if (!force && !canActAsTeam(state, actorUserId, turnTeam)) {
+  if (!force && !canActAsTeam(state, actorUserId, turnTeam, { isAdmin: actorIsAdmin })) {
     return { ok: false, message: `当前轮到 ${getTeamName(state, turnTeam)} 选人` };
   }
 
@@ -609,8 +767,32 @@ function startVetoInternal(state) {
 }
 
 function applyAction(state, actorUserId, type, payload = {}, options = {}) {
+  ensureAdminStructures(state);
   const safePayload = payload && typeof payload === 'object' ? payload : {};
-  const isHost = Boolean(options.force || (actorUserId && state.hostUserId === actorUserId));
+  const isAdmin = Boolean(options.isAdmin || isRoomAdminUser(state, actorUserId));
+  const isHost = Boolean(options.force || isAdmin || (actorUserId && state.hostUserId === actorUserId));
+
+  if (type.startsWith('admin:')) {
+    if (!options.force && !isAdmin) {
+      return { ok: false, message: '仅超级管理员可执行该裁判指令' };
+    }
+    return applyAdminAction(state, actorUserId, type, safePayload, {
+      ROLES,
+      AVATAR_PALETTE,
+      getPlayer,
+      getTeamName,
+      syncTeamNameToCaptain,
+      reconcileCaptains,
+      invalidateMatchProgress,
+      createEmptyVeto,
+      createEmptyPickem,
+      createEmptyPostmatch,
+      startDraftInternal,
+      startVetoInternal,
+      syncMemberVoteProfiles,
+      getUserRoleInRoom
+    });
+  }
 
   switch (type) {
     case 'room:updateMeta': {
@@ -911,7 +1093,10 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
     }
 
     case 'draft:pick': {
-      return executeDraftPick(state, actorUserId, String(safePayload.playerId || ''), options);
+      return executeDraftPick(state, actorUserId, String(safePayload.playerId || ''), {
+        ...options,
+        isAdmin
+      });
     }
 
     case 'draft:undo': {
@@ -936,6 +1121,15 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
       state.pickem = createEmptyPickem();
       state.postmatch = createEmptyPostmatch();
       if (state.phase !== 'draft') state.phase = 'draft';
+      if (isAdmin && !options.force) {
+        appendAuditLog(
+          state,
+          actorUserId,
+          resolveActorDisplayName(state, actorUserId),
+          '撤销选人',
+          `撤销至选人第 #${state.draft.stepIndex + 1} 手`
+        );
+      }
       state.version += 1;
       return { ok: true };
     }
@@ -953,6 +1147,15 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
         if (!stepRes.ok) break;
       }
       state.draft.timerRunning = false;
+      if (isAdmin && !options.force) {
+        appendAuditLog(
+          state,
+          actorUserId,
+          resolveActorDisplayName(state, actorUserId),
+          '自动补齐选人',
+          '由管理员一键按 ELO 自动补齐剩余 5EPL 选人'
+        );
+      }
       state.version += 1;
       return { ok: true, notice: '已完成自动蛇形选人' };
     }
@@ -965,6 +1168,9 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
     case 'veto:map': {
       if (!state.veto.started) return { ok: false, message: 'BO5 BP 尚未开始' };
       if (state.veto.completed) return { ok: false, message: 'BO5 BP 已完成' };
+      if (!options.force && !isAdmin && state.adminControl?.frozen) {
+        return { ok: false, message: '裁判已冻结比赛流程，请等待恢复后再进行地图 BP' };
+      }
       if (state.veto.awaitingSide) {
         return { ok: false, message: `请先为 MAP ${state.veto.awaitingSide.mapNum} 选择 CT / T` };
       }
@@ -981,7 +1187,7 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
       const step = BO5_VETO_STEPS[state.veto.stepIndex];
       if (!step) return { ok: false, message: 'BP 步骤异常' };
       const actingTeam = getVetoTeam(state, step.team);
-      if (!options.force && !canActAsTeam(state, actorUserId, actingTeam)) {
+      if (!options.force && !canActAsTeam(state, actorUserId, actingTeam, { isAdmin })) {
         return { ok: false, message: `当前轮到 ${getTeamName(state, actingTeam)} ${step.type}` };
       }
 
@@ -1004,10 +1210,13 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
     case 'veto:side': {
       const pending = state.veto.awaitingSide;
       if (!pending) return { ok: false, message: '当前无需选边' };
+      if (!options.force && !isAdmin && state.adminControl?.frozen) {
+        return { ok: false, message: '裁判已冻结比赛流程，请等待恢复后再选边' };
+      }
       const chosenSide = safePayload.side === 'T' ? 'T' : (safePayload.side === 'CT' ? 'CT' : '');
       if (!chosenSide) return { ok: false, message: '请选择 CT 或 T 阵营' };
 
-      if (!options.force && !canActAsTeam(state, actorUserId, pending.sidePicker)) {
+      if (!options.force && !canActAsTeam(state, actorUserId, pending.sidePicker, { isAdmin })) {
         return { ok: false, message: `当前轮到 ${getTeamName(state, pending.sidePicker)} 选边` };
       }
 
@@ -1058,6 +1267,9 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
       if (!isHost) return { ok: false, message: '仅房主可撤销 BP 步骤' };
       if (state.veto.awaitingSide) {
         state.veto.awaitingSide = null;
+        if (isAdmin && !options.force) {
+          appendAuditLog(state, actorUserId, resolveActorDisplayName(state, actorUserId), '撤销 BP 选边', '取消当前待选边状态');
+        }
         state.version += 1;
         return { ok: true };
       }
@@ -1072,6 +1284,15 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
       state.veto.stepIndex = Math.max(0, state.veto.stepIndex - 1);
       state.postmatch = createEmptyPostmatch();
       if (state.phase === 'summary') state.phase = 'veto';
+      if (isAdmin && !options.force) {
+        appendAuditLog(
+          state,
+          actorUserId,
+          resolveActorDisplayName(state, actorUserId),
+          '撤销 BP',
+          `撤销至 BP 第 #${state.veto.stepIndex + 1} 步`
+        );
+      }
       state.version += 1;
       return { ok: true };
     }
@@ -1254,8 +1475,17 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
       invalidateMatchProgress(state);
       state.room.coinResult = null;
       state.room.coinFlippedAt = 0;
+      if (isAdmin && !options.force) {
+        appendAuditLog(
+          state,
+          actorUserId,
+          resolveActorDisplayName(state, actorUserId),
+          '重置整局对阵',
+          '清空选人、BP、Pick\'Em 与赛后战报并退回大厅'
+        );
+      }
       state.version += 1;
-      return { ok: true, notice: '对局已重置，可开始新一轮配置' };
+      return { ok: true, notice: '对局已重置，可开始新一轮配置', sideEffects: { stopTimer: true } };
     }
 
     default:
@@ -1264,12 +1494,35 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
 }
 
 function getPublicState(state, onlineUserIds = []) {
+  ensureAdminStructures(state);
   const onlineSet = new Set(onlineUserIds);
   return {
     version: state.version,
     roomId: state.roomId,
     phase: state.phase,
     hostUserId: state.hostUserId,
+    admins: state.admins.map((a) => ({
+      userId: a.userId,
+      online: onlineSet.has(a.userId),
+      name: a.name,
+      color: a.color,
+      avatarUrl: a.avatarUrl || ''
+    })),
+    adminUserIds: state.admins.map((a) => a.userId),
+    adminControl: {
+      frozen: Boolean(state.adminControl.frozen),
+      frozenReason: state.adminControl.frozenReason || '',
+      roomLocked: Boolean(state.adminControl.roomLocked),
+      refereeBanner: state.adminControl.refereeBanner || '',
+      bannedUsers: state.adminControl.bannedUsers.map((b) => ({
+        id: b.id,
+        userId: b.userId,
+        name: b.name,
+        reason: b.reason || '',
+        bannedAt: b.bannedAt
+      }))
+    },
+    auditLog: state.auditLog.map((entry) => ({ ...entry })),
     room: { ...state.room },
     players: state.players.map((p) => ({
       id: p.id,
@@ -1346,7 +1599,12 @@ module.exports = {
   computeMvpTally,
   createRoomState,
   joinOrReconnectUser,
+  promoteUserToAdmin,
+  demoteUserFromAdmin,
   leaveUser,
+  isUserBanned,
+  appendAuditLog,
+  resolveActorDisplayName,
   invalidateMatchProgress,
   applyAction,
   getPublicState

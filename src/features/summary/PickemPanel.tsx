@@ -14,6 +14,7 @@ import { Avatar } from '../../components/common/Avatar';
 import {
   PICKEM_SCORE_OPTIONS,
   calcAvgElo,
+  canManageRoom,
   computeMyRole,
   computePickemStats,
   computeSeriesSummary,
@@ -45,15 +46,17 @@ const OUTCOME_BADGE: Record<Exclude<PickemOutcome, 'PENDING'>, { label: string; 
 };
 
 export function PickemPanel({ state, userId, compact = false }: PickemPanelProps) {
+  const isAdmin = useMatchStore((s) => s.isAdmin);
   const sendAction = useMatchStore((s) => s.sendAction);
   const pushToast = useMatchStore((s) => s.pushToast);
 
   const [pendingScore, setPendingScore] = useState<PickemScoreOption | null>(null);
   const [showVotesInCompact, setShowVotesInCompact] = useState(false);
 
-  const isHost = Boolean(userId && state.hostUserId === userId);
-  const myRole = computeMyRole(state, userId);
-  const amISpectator = myRole === 'spectator';
+  const isHost = canManageRoom(state, userId, isAdmin);
+  const myRole = computeMyRole(state, userId, isAdmin);
+  const ownsPlayerSlot = Boolean(userId && state.players.some((p) => p.ownerUserId === userId));
+  const amISpectator = !ownsPlayerSlot && (myRole === 'spectator' || myRole === 'admin');
 
   const summary = computeSeriesSummary(state);
   const stats = computePickemStats(state, summary);

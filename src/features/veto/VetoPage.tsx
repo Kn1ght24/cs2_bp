@@ -1,4 +1,4 @@
-import { BO5_VETO_STEPS, canActAsTeam, getVetoTeam } from '../../constants/game';
+import { BO5_VETO_STEPS, canActAsTeam, canManageRoom, getVetoTeam } from '../../constants/game';
 import { useMatchStore } from '../../store/useMatchStore';
 import { PickemPanel } from '../summary/PickemPanel';
 import { MapPillarCard } from './MapPillarCard';
@@ -8,17 +8,18 @@ import { VetoHeader } from './VetoHeader';
 export function VetoPage() {
   const serverState = useMatchStore((s) => s.serverState);
   const userId = useMatchStore((s) => s.userId);
+  const isAdmin = useMatchStore((s) => s.isAdmin);
 
   if (!serverState) return null;
 
-  const isHost = Boolean(userId && serverState.hostUserId === userId);
+  const isHost = canManageRoom(serverState, userId, isAdmin);
   const currStep = BO5_VETO_STEPS[serverState.veto.stepIndex] || null;
   const activeTeam = currStep ? getVetoTeam(serverState, currStep.team) : null;
-  const canActCurr = Boolean(activeTeam && canActAsTeam(serverState, userId, activeTeam));
+  const canActCurr = Boolean(activeTeam && canActAsTeam(serverState, userId, activeTeam, isAdmin));
 
   return (
     <section className="mx-auto max-w-[1400px] px-4 py-5 sm:px-6 space-y-5">
-      <VetoHeader state={serverState} isHost={isHost} activeTeam={activeTeam} />
+      <VetoHeader state={serverState} isHost={isHost} isAdmin={isAdmin} activeTeam={activeTeam} />
       <SidePickBanner state={serverState} userId={userId} />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">

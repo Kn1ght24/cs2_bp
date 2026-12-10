@@ -1,4 +1,14 @@
-import { Check, Crosshair, SignOut, WifiSlash } from '@phosphor-icons/react';
+import {
+  Check,
+  ClipboardText,
+  Crosshair,
+  GlobeHemisphereWest,
+  Key,
+  SignOut,
+  SlidersHorizontal,
+  WifiSlash
+} from '@phosphor-icons/react';
+import { canManageRoom } from '../../constants/game';
 import { useMatchStore } from '../../store/useMatchStore';
 import type { NavPhase, UserRole } from '../../types/match';
 import { Avatar } from '../common/Avatar';
@@ -13,6 +23,10 @@ const NAV_TABS: Array<{ id: NavPhase; code: string; label: string }> = [
 ];
 
 const ROLE_META: Record<UserRole, { label: string; badgeClass: string }> = {
+  admin: {
+    label: 'ADMIN / 裁判',
+    badgeClass: 'admin-badge-glow border-purple-400/60 bg-purple-500/20 text-purple-200'
+  },
   host: {
     label: '房主 / 裁判',
     badgeClass: 'border-[#ff5500]/45 bg-[#ff5500]/14 text-[#ff884d]'
@@ -39,20 +53,26 @@ export function TopBar() {
   const serverState = useMatchStore((s) => s.serverState);
   const userId = useMatchStore((s) => s.userId);
   const role = useMatchStore((s) => s.role);
+  const isAdmin = useMatchStore((s) => s.isAdmin);
+  const adminEnabled = useMatchStore((s) => s.adminEnabled);
+  const adminDrawerOpen = useMatchStore((s) => s.adminDrawerOpen);
   const connected = useMatchStore((s) => s.connected);
   const reconnecting = useMatchStore((s) => s.reconnecting);
   const sendAction = useMatchStore((s) => s.sendAction);
   const exitRoom = useMatchStore((s) => s.exitRoom);
+  const openModal = useMatchStore((s) => s.openModal);
+  const setAdminDrawerOpen = useMatchStore((s) => s.setAdminDrawerOpen);
 
   const currentPhase: NavPhase = serverState ? serverState.phase : 'login';
-  const isHost = Boolean(serverState && userId && serverState.hostUserId === userId);
+  const isHost = canManageRoom(serverState, userId, isAdmin);
   const rm = role ? ROLE_META[role] : ROLE_META.spectator;
 
   const myPlayer = serverState?.players.find((p) => p.ownerUserId === userId) || null;
+  const myAdmin = serverState?.admins?.find((a) => a.userId === userId) || null;
   const mySpectator = serverState?.spectators.find((s) => s.userId === userId) || null;
-  const displayName = myPlayer?.name || mySpectator?.name || 'SPECTATOR';
-  const displayColor = myPlayer?.color || mySpectator?.color;
-  const displayAvatar = myPlayer?.avatarUrl || mySpectator?.avatarUrl;
+  const displayName = myPlayer?.name || myAdmin?.name || mySpectator?.name || 'SPECTATOR';
+  const displayColor = myPlayer?.color || myAdmin?.color || mySpectator?.color;
+  const displayAvatar = myPlayer?.avatarUrl || myAdmin?.avatarUrl || mySpectator?.avatarUrl;
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/8 bg-[#0b0c10]/90 backdrop-blur-md">
@@ -130,9 +150,20 @@ export function TopBar() {
         {/* User / Status Area */}
         <div className="flex items-center gap-2 shrink-0">
           {!serverState ? (
-            <span className="font-mono-num rounded-lg border border-white/10 bg-white/4 px-2.5 py-1 text-[11px] font-medium text-slate-400">
-              STANDBY
-            </span>
+            isAdmin ? (
+              <button
+                type="button"
+                onClick={() => openModal({ kind: 'globalRooms' })}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-purple-400/50 bg-purple-500/18 px-2.5 py-1.5 text-[11px] font-bold text-purple-200 transition hover:bg-purple-500/30 cursor-pointer"
+              >
+                <GlobeHemisphereWest size={14} weight="bold" />
+                <span>全局控制台</span>
+              </button>
+            ) : (
+              <span className="font-mono-num rounded-lg border border-white/10 bg-white/4 px-2.5 py-1 text-[11px] font-medium text-slate-400">
+                STANDBY
+              </span>
+            )
           ) : (
             <>
               <div
@@ -152,6 +183,42 @@ export function TopBar() {
               >
                 {rm.label}
               </span>
+
+              {serverState.auditLog.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => openModal({ kind: 'auditLog' })}
+                  title="查看本房裁判审计日志"
+                  aria-label="查看裁判审计日志"
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2 py-1.5 text-[11px] font-medium text-slate-300 transition hover:border-white/25 hover:text-white cursor-pointer"
+                >
+                  <ClipboardText size={14} weight="bold" />
+                  <span className="font-mono-num hidden lg:inline">
+                    {serverState.auditLog.length}
+                  </span>
+                </button>
+              ) : null}
+
+              {isAdmin ? (
+                <button
+                  type="button"
+                  onClick={() => setAdminDrawerOpen(!adminDrawerOpen)}
+                  className="admin-badge-glow inline-flex items-center gap-1.5 rounded-lg border border-purple-400/60 bg-purple-600/25 px-2.5 py-1.5 text-xs font-bold text-purple-100 transition hover:bg-purple-600/45 active:scale-[0.98] cursor-pointer"
+                >
+                  <SlidersHorizontal size={14} weight="bold" />
+                  <span>裁判台</span>
+                </button>
+              ) : adminEnabled ? (
+                <button
+                  type="button"
+                  onClick={() => openModal({ kind: 'adminAuth' })}
+                  title="管理员密钥提权"
+                  aria-label="管理员密钥提权"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/12 bg-white/5 text-slate-400 transition hover:border-purple-400/50 hover:bg-purple-500/15 hover:text-purple-200 cursor-pointer"
+                >
+                  <Key size={14} weight="bold" />
+                </button>
+              ) : null}
 
               <div className="hidden sm:flex items-center gap-2 rounded-lg border border-white/10 bg-[#12141b] py-1 pl-1.5 pr-2.5">
                 <Avatar

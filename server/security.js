@@ -2,12 +2,14 @@ const crypto = require('crypto');
 
 const PLACEHOLDER_SECRETS = new Set([
   'replace_with_a_strong_random_secret',
+  'replace_with_a_strong_admin_key',
   'cs2-inhouse-dev-secret',
   'changeme',
   'secret'
 ]);
 
 const ROOM_ID_RE = /^[A-Z0-9_-]{2,24}$/;
+const INVITE_TOKEN_RE = /^[A-Za-z0-9_-]{12,64}$/;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const AVATAR_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 const ALLOWED_HTTP_METHODS = new Set(['GET', 'HEAD', 'POST', 'OPTIONS']);
@@ -41,6 +43,47 @@ function resolveSessionSecret({ env = process.env, logger = console } = {}) {
 
   logger.warn('[security] 未检测到有效 SESSION_SECRET，已生成仅限当前进程使用的临时随机密钥（实例隔离，切勿用于生产横向扩展）。');
   return crypto.randomBytes(32).toString('hex');
+}
+
+/**
+ * 解析管理员密钥：生产环境未配置或过弱时默认安全关闭；开发/测试环境未配置时生成高熵临时密钥。
+ */
+function resolveAdminKey({ env = process.env, logger = console } = {}) {
+  const raw = typeof env.ADMIN_KEY === 'string' ? env.ADMIN_KEY.trim() : '';
+  const isWeak = !raw || raw.length < 16 || PLACEHOLDER_SECRETS.has(raw.toLowerCase());
+  if (!isWeak) {
+    return raw;
+  }
+
+  if (env.NODE_ENV === 'production') {
+    logger.warn('[security] 未配置有效 ADMIN_KEY，生产环境默认关闭管理员模式。');
+    return null;
+  }
+
+  const generated = `cs2adm_${crypto.randomBytes(20).toString('base64url')}`;
+  if (env.NODE_ENV !== 'test') {
+    logger.info(`[dev] 未检测到有效 ADMIN_KEY，已生成本次开发临时管理员密钥: ${generated}`);
+  }
+  return generated;
+}
+
+/**
+ * 使用 SHA-256 摘要 + timingSafeEqual 恒定时间比对管理员密钥，防止长度与时序侧信道泄露。
+ */
+function verifyAdminKey(provided, expected) {
+  if (typeof provided !== 'string' || typeof expected !== 'string') return false;
+  const trimmedProvided = provided.trim();
+  const trimmedExpected = expected.trim();
+  if (!trimmedProvided || !trimmedExpected) return false;
+
+  const actualDigest = crypto.createHash('sha256').update(trimmedProvided, 'utf8').digest();
+  const expectedDigest = crypto.createHash('sha256').update(trimmedExpected, 'utf8').digest();
+  return crypto.timingSafeEqual(actualDigest, expectedDigest);
+}
+
+function sanitizeInviteToken(raw) {
+  const cleaned = String(raw ?? '').trim();
+  return INVITE_TOKEN_RE.test(cleaned) ? cleaned : '';
 }
 
 /**
@@ -213,11 +256,14 @@ module.exports = {
   PLACEHOLDER_SECRETS,
   CSP_HEADER,
   resolveSessionSecret,
+  resolveAdminKey,
+  verifyAdminKey,
   hashPassword,
   verifyPassword,
   generateCsrfToken,
   verifyCsrfToken,
   sanitizeRoomId,
+  sanitizeInviteToken,
   sanitizeText,
   sanitizeColor,
   sanitizeAvatarUrl,

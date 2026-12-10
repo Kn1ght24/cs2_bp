@@ -10,7 +10,8 @@ export function DraftTimer({ isHost }: DraftTimerProps) {
   const timerRunning = useMatchStore((s) => s.timerRunning);
   const sendAction = useMatchStore((s) => s.sendAction);
 
-  const clamped = Math.max(0, Math.min(30, timerSec));
+  const clamped = Math.max(0, Math.min(120, timerSec));
+  const maxVal = Math.max(30, clamped);
   const isDanger = clamped <= 10;
 
   return (
@@ -22,10 +23,10 @@ export function DraftTimer({ isHost }: DraftTimerProps) {
             isDanger ? 'text-rose-400 animate-pulse' : 'text-white'
           }`}
         >
-          00:{String(clamped).padStart(2, '0')}
+          {String(Math.floor(clamped / 60)).padStart(2, '0')}:{String(clamped % 60).padStart(2, '0')}
         </div>
         <progress
-          max={30}
+          max={maxVal}
           value={clamped}
           aria-label="选人倒计时"
           className={`timer-progress mt-1.5 block ${isDanger ? 'timer-progress-danger' : ''}`}

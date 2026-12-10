@@ -89,6 +89,7 @@ export const BO5_VETO_STEPS: readonly VetoStepConfig[] = [
 
 export const SAFE_AVATAR_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 export const ROOM_ID_RE = /^[A-Z0-9_-]{2,24}$/;
+export const INVITE_TOKEN_RE = /^[A-Za-z0-9_-]{12,64}$/;
 export const PREFS_KEY = 'cs2_inhouse_prefs_v4';
 
 export function getAvatarToneClass(hex?: string | null): string {
@@ -149,8 +150,32 @@ export function getEloTier(elo: number): { label: string; badgeClass: string } {
   return { label: 'A', badgeClass: 'tier-badge-a' };
 }
 
-export function computeMyRole(s: PublicRoomState | null, userId: string | null): UserRole {
+export function isRoomAdmin(
+  s: PublicRoomState | null,
+  userId: string | null,
+  isAdmin = false
+): boolean {
+  if (isAdmin) return true;
+  if (!s || !userId) return false;
+  return Boolean(s.adminUserIds?.includes(userId));
+}
+
+export function canManageRoom(
+  s: PublicRoomState | null,
+  userId: string | null,
+  isAdmin = false
+): boolean {
+  if (!s || !userId) return false;
+  return Boolean(isRoomAdmin(s, userId, isAdmin) || s.hostUserId === userId);
+}
+
+export function computeMyRole(
+  s: PublicRoomState | null,
+  userId: string | null,
+  isAdmin = false
+): UserRole {
   if (!s || !userId) return 'spectator';
+  if (isRoomAdmin(s, userId, isAdmin)) return 'admin';
   if (s.hostUserId === userId) return 'host';
   const owned = s.players.find((p) => p.ownerUserId === userId);
   if (owned) {
@@ -164,9 +189,13 @@ export function computeMyRole(s: PublicRoomState | null, userId: string | null):
 export function canActAsTeam(
   s: PublicRoomState | null,
   userId: string | null,
-  teamKey: TeamKey
+  teamKey: TeamKey,
+  isAdmin = false
 ): boolean {
   if (!s || !userId) return false;
+  const admin = isRoomAdmin(s, userId, isAdmin);
+  if (admin) return true;
+  if (s.adminControl?.frozen) return false;
   if (s.hostUserId === userId) return true;
   const capId = s.captains[teamKey];
   const cap = capId ? getPlayer(s, capId) : null;

@@ -10,13 +10,14 @@ interface SidePickBannerProps {
 }
 
 export function SidePickBanner({ state, userId }: SidePickBannerProps) {
+  const isAdmin = useMatchStore((s) => s.isAdmin);
   const sendAction = useMatchStore((s) => s.sendAction);
   const pending = state.veto.awaitingSide;
 
   if (!pending) return null;
 
   const mapMeta = getMapMeta(pending.mapId);
-  const canSide = canActAsTeam(state, userId, pending.sidePicker);
+  const canSide = canActAsTeam(state, userId, pending.sidePicker, isAdmin);
 
   return (
     <div className="esports-panel-elevated rounded-2xl border-[#ff5500]/50 bg-gradient-to-r from-[#ff5500]/12 via-[#191c26] to-[#191c26] p-4 sm:p-5">

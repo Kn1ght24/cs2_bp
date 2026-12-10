@@ -9,11 +9,14 @@ const { Server } = require('socket.io');
 
 const {
   resolveSessionSecret,
+  resolveAdminKey,
+  verifyAdminKey,
   hashPassword,
   verifyPassword,
   generateCsrfToken,
   verifyCsrfToken,
   sanitizeRoomId,
+  sanitizeInviteToken,
   sanitizeText,
   sanitizeColor,
   sanitizeAvatarUrl,
@@ -28,7 +31,12 @@ const {
   getUserRoleInRoom,
   createRoomState,
   joinOrReconnectUser,
+  promoteUserToAdmin,
+  demoteUserFromAdmin,
   leaveUser,
+  isUserBanned,
+  appendAuditLog,
+  resolveActorDisplayName,
   applyAction,
   getPublicState
 } = require('./matchEngine');
@@ -76,6 +84,13 @@ function createApp(options = {}) {
       ...(options.sessionSecret !== undefined ? { SESSION_SECRET: options.sessionSecret } : {})
     }
   });
+  const adminKey = resolveAdminKey({
+    env: {
+      ...process.env,
+      NODE_ENV: nodeEnv,
+      ...(options.adminKey !== undefined ? { ADMIN_KEY: options.adminKey } : {})
+    }
+  });
 
   const maxRooms = options.maxRooms || 200;
   const maxConnectionsPerRoom = options.maxConnectionsPerRoom || 30;
@@ -120,13 +135,66 @@ function createApp(options = {}) {
     max: options.apiRateLimitMax || 180
   });
 
+  const adminAuthLimiter = createRateLimiter({
+    windowMs: options.adminRateLimitWindowMs || 15 * 60 * 1000,
+    max: options.adminRateLimitMax || 10,
+    message: '管理员密钥验证尝试过于频繁，请稍后再试'
+  });
+
   const actionThrottle = createActionThrottle({ windowMs: 10000, max: 60 });
 
-  // 内存房间表：roomId -> { passwordHash, state, onlineUsers: Map<socketId, userId>, draftTimer, lastActiveAt }
+  // 内存房间表：roomId -> { passwordHash, state, onlineUsers: Map<socketId, userId>, invites: Map<token, object>, draftTimer, createdAt, lastActiveAt }
   const rooms = new Map();
 
   function getOnlineUserIds(record) {
     return [...new Set(record.onlineUsers.values())];
+  }
+
+  function hasRoomMember(state, targetUserId) {
+    if (!state || !targetUserId) return false;
+    return Boolean(
+      state.hostUserId === targetUserId ||
+        (state.admins || []).some((a) => a.userId === targetUserId) ||
+        state.players.some((p) => p.ownerUserId === targetUserId) ||
+        state.spectators.some((s) => s.userId === targetUserId)
+    );
+  }
+
+  function syncSocketAdminFlag(record, targetUserId, isAdminFlag) {
+    if (!record || !targetUserId) return;
+    for (const [sid, uid] of record.onlineUsers.entries()) {
+      if (uid === targetUserId) {
+        const sock = io.sockets.sockets.get(sid);
+        if (sock && sock.data.auth) {
+          sock.data.auth.isAdmin = Boolean(isAdminFlag);
+        }
+      }
+    }
+  }
+
+  function kickUserFromRoom(roomId, record, targetUserId, reason, banned = false) {
+    if (!record || !targetUserId) return;
+    for (const [sid, uid] of [...record.onlineUsers.entries()]) {
+      if (uid === targetUserId) {
+        record.onlineUsers.delete(sid);
+        const sock = io.sockets.sockets.get(sid);
+        if (sock) {
+          sock.emit('room:kicked', {
+            roomId,
+            reason: reason || '你已被管理员移出当前房间',
+            banned: Boolean(banned)
+          });
+          if (sock.request?.session) {
+            delete sock.request.session.auth;
+            sock.request.session.save(() => {
+              setTimeout(() => sock.disconnect(true), 40);
+            });
+          } else {
+            setTimeout(() => sock.disconnect(true), 40);
+          }
+        }
+      }
+    }
   }
 
   function broadcastState(roomId, record) {
@@ -149,8 +217,8 @@ function createApp(options = {}) {
         clearRoomTimer(record);
         return;
       }
-      const { draft, phase } = record.state;
-      if (!draft.started || draft.completed || phase !== 'draft') {
+      const { draft, phase, adminControl } = record.state;
+      if (!draft.started || draft.completed || phase !== 'draft' || adminControl?.frozen) {
         clearRoomTimer(record);
         record.state.version += 1;
         broadcastState(roomId, record);
@@ -239,23 +307,46 @@ function createApp(options = {}) {
     return next();
   }
 
+  function requireAdmin(req, res, next) {
+    if (!adminKey) {
+      return res.status(403).json({ ok: false, message: '管理员模式未启用' });
+    }
+    if (!req.session?.isAdmin) {
+      return res.status(403).json({ ok: false, message: '需要管理员权限' });
+    }
+    return next();
+  }
+
   app.get('/api/me', apiLimiter.middleware, (req, res) => {
     if (!req.session.csrfToken) {
       req.session.csrfToken = generateCsrfToken();
     }
 
+    const isAdmin = Boolean(adminKey && req.session?.isAdmin);
+    if (req.session?.isAdmin && !adminKey) {
+      req.session.isAdmin = false;
+    }
+
     const auth = req.session.auth;
     if (auth && auth.roomId && auth.userId) {
       const record = rooms.get(auth.roomId);
-      if (record) {
+      const validMember =
+        record &&
+        (isAdmin ||
+          (!isUserBanned(record.state, auth.userId, null) &&
+            hasRoomMember(record.state, auth.userId)));
+
+      if (record && validMember) {
         record.lastActiveAt = Date.now();
         return res.json({
           ok: true,
           csrfToken: req.session.csrfToken,
           authenticated: true,
+          isAdmin,
+          adminEnabled: Boolean(adminKey),
           userId: auth.userId,
           roomId: auth.roomId,
-          role: getUserRoleInRoom(record.state, auth.userId),
+          role: getUserRoleInRoom(record.state, auth.userId, { isAdmin }),
           state: getPublicState(record.state, getOnlineUserIds(record))
         });
       }
@@ -266,6 +357,8 @@ function createApp(options = {}) {
       ok: true,
       csrfToken: req.session.csrfToken,
       authenticated: false,
+      isAdmin,
+      adminEnabled: Boolean(adminKey),
       userId: null,
       roomId: null,
       role: null,
@@ -273,20 +366,257 @@ function createApp(options = {}) {
     });
   });
 
-  app.post('/api/room/enter', enterLimiter.middleware, requireCsrf, (req, res) => {
+  app.post('/api/admin/auth', adminAuthLimiter.middleware, requireCsrf, (req, res) => {
+    if (!adminKey) {
+      return res.status(403).json({ ok: false, message: '当前环境未启用管理员模式' });
+    }
+    const provided = String(req.body?.adminKey ?? '');
+    if (!verifyAdminKey(provided, adminKey)) {
+      return res.status(403).json({ ok: false, message: '管理员密钥无效' });
+    }
+
+    req.session.isAdmin = true;
+    const auth = req.session.auth;
+    let role = null;
+    let publicState = null;
+
+    if (auth && auth.roomId && auth.userId) {
+      const record = rooms.get(auth.roomId);
+      if (record) {
+        promoteUserToAdmin(record.state, auth.userId);
+        syncSocketAdminFlag(record, auth.userId, true);
+        record.lastActiveAt = Date.now();
+        broadcastState(auth.roomId, record);
+        role = getUserRoleInRoom(record.state, auth.userId, { isAdmin: true });
+        publicState = getPublicState(record.state, getOnlineUserIds(record));
+      }
+    }
+
+    return req.session.save((err) => {
+      if (err) {
+        return res.status(500).json({ ok: false, message: '保存管理员会话失败' });
+      }
+      return res.json({
+        ok: true,
+        isAdmin: true,
+        role,
+        state: publicState
+      });
+    });
+  });
+
+  app.post('/api/admin/logout', apiLimiter.middleware, requireCsrf, (req, res) => {
+    req.session.isAdmin = false;
+    const auth = req.session.auth;
+    let role = null;
+    let publicState = null;
+
+    if (auth && auth.roomId && auth.userId) {
+      const record = rooms.get(auth.roomId);
+      if (record) {
+        demoteUserFromAdmin(record.state, auth.userId);
+        syncSocketAdminFlag(record, auth.userId, false);
+        record.lastActiveAt = Date.now();
+        broadcastState(auth.roomId, record);
+        role = getUserRoleInRoom(record.state, auth.userId, { isAdmin: false });
+        publicState = getPublicState(record.state, getOnlineUserIds(record));
+      }
+    }
+
+    return req.session.save((err) => {
+      if (err) {
+        return res.status(500).json({ ok: false, message: '更新会话失败' });
+      }
+      return res.json({
+        ok: true,
+        isAdmin: false,
+        role,
+        state: publicState
+      });
+    });
+  });
+
+  app.get('/api/admin/rooms', apiLimiter.middleware, requireAdmin, (req, res) => {
+    const list = [];
+    for (const [id, record] of rooms.entries()) {
+      const onlineIds = getOnlineUserIds(record);
+      list.push({
+        roomId: id,
+        title: record.state.room.title,
+        phase: record.state.phase,
+        playerCount: record.state.players.length,
+        onlineCount: onlineIds.length,
+        spectatorCount: record.state.spectators.length,
+        adminCount: (record.state.admins || []).length,
+        roomLocked: Boolean(record.state.adminControl?.roomLocked),
+        frozen: Boolean(record.state.adminControl?.frozen),
+        createdAt: record.createdAt || record.lastActiveAt,
+        lastActiveAt: record.lastActiveAt
+      });
+    }
+    list.sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+    return res.json({ ok: true, rooms: list });
+  });
+
+  app.post('/api/admin/rooms/:roomId/close', apiLimiter.middleware, requireAdmin, requireCsrf, (req, res) => {
+    const cleanRoom = sanitizeRoomId(req.params.roomId);
+    if (!cleanRoom) {
+      return res.status(400).json({ ok: false, message: '无效的房间号' });
+    }
+    const record = rooms.get(cleanRoom);
+    if (!record) {
+      return res.status(404).json({ ok: false, message: '目标房间不存在或已销毁' });
+    }
+
+    clearRoomTimer(record);
+    for (const [sid] of [...record.onlineUsers.entries()]) {
+      record.onlineUsers.delete(sid);
+      const sock = io.sockets.sockets.get(sid);
+      if (sock) {
+        sock.emit('room:kicked', {
+          roomId: cleanRoom,
+          reason: '该房间已被管理员强制解散',
+          banned: false
+        });
+        if (sock.request?.session) {
+          delete sock.request.session.auth;
+          sock.request.session.save(() => {
+            setTimeout(() => sock.disconnect(true), 40);
+          });
+        } else {
+          setTimeout(() => sock.disconnect(true), 40);
+        }
+      }
+    }
+    rooms.delete(cleanRoom);
+
+    if (req.session?.auth?.roomId === cleanRoom) {
+      delete req.session.auth;
+      return req.session.save(() => res.json({ ok: true, roomId: cleanRoom }));
+    }
+    return res.json({ ok: true, roomId: cleanRoom });
+  });
+
+  app.post('/api/admin/room/password', apiLimiter.middleware, requireAdmin, requireCsrf, (req, res) => {
+    const auth = req.session?.auth;
+    if (!auth || !auth.roomId) {
+      return res.status(400).json({ ok: false, message: '请先进入目标房间后再修改房间密码' });
+    }
+    const record = rooms.get(auth.roomId);
+    if (!record) {
+      return res.status(404).json({ ok: false, message: '房间已过期或不存在' });
+    }
+    const nextPass = String(req.body?.password ?? '').trim();
+    if (nextPass.length < 4 || nextPass.length > 64) {
+      return res.status(400).json({ ok: false, message: '新密码长度需为 4~64 位' });
+    }
+
+    record.passwordHash = hashPassword(nextPass);
+    const actorName = resolveActorDisplayName(record.state, auth.userId);
+    appendAuditLog(record.state, auth.userId, actorName, '重置房间密码', `${actorName} 已重置本房间入房密码`);
+    record.state.version += 1;
+    record.lastActiveAt = Date.now();
+    broadcastState(auth.roomId, record);
+    io.to(auth.roomId).emit('room:notice', {
+      message: '管理员已重置房间密码（已入房成员不受影响）',
+      type: 'info'
+    });
+    return res.json({ ok: true });
+  });
+
+  app.post('/api/admin/room/invite', apiLimiter.middleware, requireAdmin, requireCsrf, (req, res) => {
+    const auth = req.session?.auth;
+    if (!auth || !auth.roomId) {
+      return res.status(400).json({ ok: false, message: '请先进入房间再生成免密直通邀请' });
+    }
+    const record = rooms.get(auth.roomId);
+    if (!record) {
+      return res.status(404).json({ ok: false, message: '房间已过期或不存在' });
+    }
+
+    const now = Date.now();
+    for (const [tk, inv] of record.invites.entries()) {
+      if (inv.expiresAt <= now || inv.usedCount >= inv.maxUses) {
+        record.invites.delete(tk);
+      }
+    }
+
+    const ttlRaw = Number.parseInt(String(req.body?.ttlMinutes ?? '15'), 10);
+    const ttlMinutes = Number.isNaN(ttlRaw) ? 15 : Math.max(5, Math.min(120, ttlRaw));
+    const maxUsesRaw = Number.parseInt(String(req.body?.maxUses ?? '1'), 10);
+    const maxUses = Number.isNaN(maxUsesRaw) ? 1 : Math.max(1, Math.min(10, maxUsesRaw));
+
+    let targetPlayerId = null;
+    if (req.body?.targetPlayerId) {
+      const requested = String(req.body.targetPlayerId);
+      const slot = record.state.players.find((p) => p.id === requested && !p.ownerUserId);
+      if (!slot) {
+        return res.status(400).json({ ok: false, message: '目标指定槽位不存在或已被认领' });
+      }
+      targetPlayerId = slot.id;
+    }
+
+    const token = crypto.randomBytes(16).toString('base64url');
+    const expiresAt = now + ttlMinutes * 60 * 1000;
+    const actorName = resolveActorDisplayName(record.state, auth.userId);
+    record.invites.set(token, {
+      token,
+      createdAt: now,
+      expiresAt,
+      maxUses,
+      usedCount: 0,
+      targetPlayerId,
+      createdByName: actorName
+    });
+
+    appendAuditLog(
+      record.state,
+      auth.userId,
+      actorName,
+      '生成定向直通邀请',
+      `有效期 ${ttlMinutes} 分钟，可用 ${maxUses} 次${targetPlayerId ? `，绑定槽位 ${targetPlayerId}` : ''}`
+    );
+    record.state.version += 1;
+    record.lastActiveAt = now;
+    broadcastState(auth.roomId, record);
+
+    return res.json({
+      ok: true,
+      token,
+      expiresAt,
+      maxUses,
+      targetPlayerId
+    });
+  });
+
+  function maybeRateLimitAdminKeyInEnter(req, res, next) {
+    const provided = typeof req.body?.adminKey === 'string' ? req.body.adminKey.trim() : '';
+    if (!provided) return next();
+    return adminAuthLimiter.middleware(req, res, next);
+  }
+
+  app.post('/api/room/enter', enterLimiter.middleware, requireCsrf, maybeRateLimitAdminKeyInEnter, (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const cleanRoom = sanitizeRoomId(body.roomId);
     const cleanPass = String(body.password ?? '').trim();
     const cleanNick = sanitizeText(body.nickname, 24);
     const cleanColor = sanitizeColor(body.avatarColor, '#e6b800');
     const cleanAvatar = sanitizeAvatarUrl(body.avatarUrl);
+    const providedAdminKey = typeof body.adminKey === 'string' ? body.adminKey.trim() : '';
+    const inviteToken = sanitizeInviteToken(body.inviteToken);
+
+    let isAdminSession = Boolean(adminKey && req.session?.isAdmin);
+    if (providedAdminKey) {
+      if (!adminKey || !verifyAdminKey(providedAdminKey, adminKey)) {
+        return res.status(403).json({ ok: false, message: '管理员密钥无效' });
+      }
+      isAdminSession = true;
+    }
+
+    const joinAsReferee = isAdminSession ? body.joinAsReferee !== false : false;
 
     if (!cleanRoom) {
       return res.status(400).json({ ok: false, message: '房间号需为 2~24 位字母、数字、短横线或下划线' });
-    }
-    // TODO(security): 内战开黑场景允许 4~64 位房间口令，依赖严格限流与 scrypt 加盐哈希防爆破；若扩展用户账号体系需启用高强度密码策略。
-    if (cleanPass.length < 4 || cleanPass.length > 64) {
-      return res.status(400).json({ ok: false, message: '房间密码长度需为 4~64 位' });
     }
     if (!cleanNick) {
       return res.status(400).json({ ok: false, message: '玩家 ID 不能为空' });
@@ -301,9 +631,16 @@ function createApp(options = {}) {
     let userId = null;
 
     if (!record) {
+      if (!isAdminSession && (cleanPass.length < 4 || cleanPass.length > 64)) {
+        return res.status(400).json({ ok: false, message: '房间密码长度需为 4~64 位' });
+      }
+      if (isAdminSession && cleanPass && (cleanPass.length < 4 || cleanPass.length > 64)) {
+        return res.status(400).json({ ok: false, message: '房间密码长度需为 4~64 位（也可留空自动生成）' });
+      }
       if (rooms.size >= maxRooms) {
         return res.status(503).json({ ok: false, message: '当前在线房间已满，请稍后再试' });
       }
+      const effectivePass = cleanPass || crypto.randomBytes(9).toString('base64url');
       userId = `u_${crypto.randomBytes(8).toString('hex')}`;
       const state = createRoomState({
         roomId: cleanRoom,
@@ -312,31 +649,66 @@ function createApp(options = {}) {
           nickname: cleanNick,
           avatarColor: cleanColor,
           avatarUrl: cleanAvatar
-        }
+        },
+        isAdmin: isAdminSession,
+        joinAsReferee
       });
       record = {
-        passwordHash: hashPassword(cleanPass),
+        passwordHash: hashPassword(effectivePass),
         state,
         onlineUsers: new Map(),
+        invites: new Map(),
         draftTimer: null,
+        createdAt: Date.now(),
         lastActiveAt: Date.now()
       };
       rooms.set(cleanRoom, record);
       created = true;
     } else {
-      if (!verifyPassword(cleanPass, record.passwordHash)) {
-        return res.status(403).json({ ok: false, message: '房间密码错误' });
-      }
       userId =
         prevAuth && prevAuth.roomId === cleanRoom && prevAuth.userId
           ? prevAuth.userId
           : `u_${crypto.randomBytes(8).toString('hex')}`;
 
+      let targetPlayerId = null;
+      if (!isAdminSession) {
+        if (isUserBanned(record.state, userId, cleanNick)) {
+          return res.status(403).json({ ok: false, message: '你已被管理员禁止加入该房间' });
+        }
+
+        const now = Date.now();
+        const invite = inviteToken ? record.invites.get(inviteToken) : null;
+        if (inviteToken && (!invite || invite.expiresAt <= now || invite.usedCount >= invite.maxUses)) {
+          if (invite) record.invites.delete(inviteToken);
+          return res.status(403).json({ ok: false, message: '定向直通邀请已失效或已用尽，请向管理员重新获取' });
+        }
+
+        if (invite) {
+          invite.usedCount += 1;
+          targetPlayerId = invite.targetPlayerId || null;
+          if (invite.usedCount >= invite.maxUses) {
+            record.invites.delete(inviteToken);
+          }
+        } else {
+          const isReconnectingMember = hasRoomMember(record.state, userId);
+          if (record.state.adminControl?.roomLocked && !isReconnectingMember) {
+            return res.status(403).json({ ok: false, message: '房间已被管理员锁定，暂不允许新成员加入' });
+          }
+          // TODO(security): 内战开黑场景允许 4~64 位房间口令，依赖严格限流与 scrypt 加盐哈希防爆破；若扩展用户账号体系需启用高强度密码策略。
+          if (!verifyPassword(cleanPass, record.passwordHash)) {
+            return res.status(403).json({ ok: false, message: '房间密码错误' });
+          }
+        }
+      }
+
       joinOrReconnectUser(record.state, {
         userId,
         nickname: cleanNick,
         avatarColor: cleanColor,
-        avatarUrl: cleanAvatar
+        avatarUrl: cleanAvatar,
+        isAdmin: isAdminSession,
+        joinAsReferee,
+        targetPlayerId
       });
       record.lastActiveAt = Date.now();
     }
@@ -357,17 +729,19 @@ function createApp(options = {}) {
       }
     }
 
+    req.session.isAdmin = isAdminSession;
     req.session.auth = { userId, roomId: cleanRoom };
     return req.session.save((err) => {
       if (err) {
         return res.status(500).json({ ok: false, message: '创建会话失败' });
       }
-      const role = getUserRoleInRoom(record.state, userId);
+      const role = getUserRoleInRoom(record.state, userId, { isAdmin: isAdminSession });
       const publicState = getPublicState(record.state, getOnlineUserIds(record));
       broadcastState(cleanRoom, record);
       return res.json({
         ok: true,
         created,
+        isAdmin: isAdminSession,
         userId,
         roomId: cleanRoom,
         role,
@@ -396,6 +770,13 @@ function createApp(options = {}) {
       }
     }
 
+    if (adminKey && req.session?.isAdmin) {
+      delete req.session.auth;
+      return req.session.save(() => {
+        res.json({ ok: true, isAdmin: true });
+      });
+    }
+
     req.session.destroy(() => {
       res.clearCookie(cookieName, {
         httpOnly: true,
@@ -403,7 +784,7 @@ function createApp(options = {}) {
         secure: cookieSecure,
         path: '/'
       });
-      res.json({ ok: true });
+      res.json({ ok: true, isAdmin: false });
     });
   });
 
@@ -411,6 +792,7 @@ function createApp(options = {}) {
   io.use((socket, next) => sessionMiddleware(socket.request, {}, next));
   io.use((socket, next) => {
     const auth = socket.request.session?.auth;
+    const isAdmin = Boolean(adminKey && socket.request.session?.isAdmin);
     if (!auth || !auth.roomId || !auth.userId) {
       return next(new Error('UNAUTHORIZED'));
     }
@@ -418,10 +800,13 @@ function createApp(options = {}) {
     if (!record) {
       return next(new Error('ROOM_NOT_FOUND'));
     }
+    if (!isAdmin && (isUserBanned(record.state, auth.userId, null) || !hasRoomMember(record.state, auth.userId))) {
+      return next(new Error('UNAUTHORIZED'));
+    }
     if (record.onlineUsers.size >= maxConnectionsPerRoom) {
       return next(new Error('ROOM_FULL'));
     }
-    socket.data.auth = auth;
+    socket.data.auth = { ...auth, isAdmin };
     return next();
   });
 
@@ -448,17 +833,19 @@ function createApp(options = {}) {
       }
 
       const liveRecord = rooms.get(roomId);
-      if (!liveRecord) {
-        return reply({ ok: false, message: '房间已过期或不存在' });
+      if (!liveRecord || !liveRecord.onlineUsers.has(socket.id)) {
+        return reply({ ok: false, message: '房间会话已失效或已被移出房间' });
       }
 
       if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') {
         return reply({ ok: false, message: '无效的操作请求' });
       }
 
+      const socketIsAdmin = Boolean(adminKey && socket.data.auth?.isAdmin);
+
       if (msg.type === 'draft:timerToggle') {
-        if (liveRecord.state.hostUserId !== userId) {
-          return reply({ ok: false, message: '仅房主可控制选人倒计时' });
+        if (!socketIsAdmin && liveRecord.state.hostUserId !== userId) {
+          return reply({ ok: false, message: '仅房主或管理员可控制选人倒计时' });
         }
         if (
           !liveRecord.state.draft.started ||
@@ -466,6 +853,9 @@ function createApp(options = {}) {
           liveRecord.state.phase !== 'draft'
         ) {
           return reply({ ok: false, message: '当前不在进行中的选人阶段' });
+        }
+        if (!liveRecord.state.draft.timerRunning && liveRecord.state.adminControl?.frozen) {
+          return reply({ ok: false, message: '裁判已冻结比赛流程，请先解除冻结再开启倒计时' });
         }
         if (liveRecord.state.draft.timerRunning) {
           clearRoomTimer(liveRecord);
@@ -478,19 +868,34 @@ function createApp(options = {}) {
         return reply({ ok: true, stateVersion: liveRecord.state.version });
       }
 
-      const res = applyAction(liveRecord.state, userId, msg.type, msg.payload);
+      const res = applyAction(liveRecord.state, userId, msg.type, msg.payload, {
+        isAdmin: socketIsAdmin
+      });
       if (!res.ok) {
         return reply({ ok: false, message: res.message });
       }
 
-      if (liveRecord.draftTimer && !liveRecord.state.draft.timerRunning) {
+      if (res.sideEffects?.stopTimer || (liveRecord.draftTimer && !liveRecord.state.draft.timerRunning)) {
         clearRoomTimer(liveRecord);
+      }
+
+      if (res.sideEffects?.kickUserId) {
+        kickUserFromRoom(
+          roomId,
+          liveRecord,
+          res.sideEffects.kickUserId,
+          res.sideEffects.kickReason,
+          res.sideEffects.banned
+        );
       }
 
       liveRecord.lastActiveAt = Date.now();
       broadcastState(roomId, liveRecord);
       if (res.notice) {
-        io.to(roomId).emit('room:notice', { message: res.notice, type: 'success' });
+        io.to(roomId).emit('room:notice', {
+          message: res.notice,
+          type: msg.type.startsWith('admin:') ? 'info' : 'success'
+        });
       }
       return reply({ ok: true, stateVersion: liveRecord.state.version });
     });
@@ -509,6 +914,7 @@ function createApp(options = {}) {
     clearInterval(gcTimer);
     enterLimiter.close();
     apiLimiter.close();
+    adminAuthLimiter.close();
     actionThrottle.close();
     for (const record of rooms.values()) {
       clearRoomTimer(record);

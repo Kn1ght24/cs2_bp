@@ -1,3 +1,6 @@
+import { AdminAuthModal } from '../../features/admin/AdminAuthModal';
+import { AuditLogModal } from '../../features/admin/AuditLogModal';
+import { GlobalRoomsModal } from '../../features/admin/GlobalRoomsModal';
 import { useMatchStore } from '../../store/useMatchStore';
 import { BulkImportModal } from '../modals/BulkImportModal';
 import { ConfirmModal } from '../modals/ConfirmModal';
@@ -33,6 +36,18 @@ export function ModalHost() {
 
   if (modal.kind === 'mapPool') {
     return <MapPoolModal onClose={closeModal} />;
+  }
+
+  if (modal.kind === 'adminAuth') {
+    return <AdminAuthModal onClose={closeModal} />;
+  }
+
+  if (modal.kind === 'auditLog') {
+    return <AuditLogModal onClose={closeModal} />;
+  }
+
+  if (modal.kind === 'globalRooms') {
+    return <GlobalRoomsModal onClose={closeModal} />;
   }
 
   return null;

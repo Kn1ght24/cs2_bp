@@ -3,6 +3,7 @@ import { Avatar } from '../../components/common/Avatar';
 import { EloBadge } from '../../components/common/EloBadge';
 import {
   calcAvgElo,
+  canManageRoom,
   computeMvpTally,
   computeSeriesSummary,
   getPlayer,
@@ -22,13 +23,14 @@ import { PostmatchPanel } from './PostmatchPanel';
 export function SummaryPage() {
   const serverState = useMatchStore((s) => s.serverState);
   const userId = useMatchStore((s) => s.userId);
+  const isAdmin = useMatchStore((s) => s.isAdmin);
   const sendAction = useMatchStore((s) => s.sendAction);
   const pushToast = useMatchStore((s) => s.pushToast);
   const openModal = useMatchStore((s) => s.openModal);
 
   if (!serverState) return null;
 
-  const isHost = Boolean(userId && serverState.hostUserId === userId);
+  const isHost = canManageRoom(serverState, userId, isAdmin);
   const announcement = buildMatchAnnouncement(serverState);
   const avgA = calcAvgElo(serverState, serverState.draft.teamA);
   const avgB = calcAvgElo(serverState, serverState.draft.teamB);

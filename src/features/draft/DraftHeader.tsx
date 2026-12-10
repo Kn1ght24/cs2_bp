@@ -1,4 +1,11 @@
-import { ArrowCounterClockwise, ArrowRight, Lightning } from '@phosphor-icons/react';
+import {
+  ArrowCounterClockwise,
+  ArrowRight,
+  Lightning,
+  Play,
+  SlidersHorizontal,
+  Snowflake
+} from '@phosphor-icons/react';
 import { DRAFT_SEQUENCE, getDraftTurnTeam, getTeamName } from '../../constants/game';
 import { useMatchStore } from '../../store/useMatchStore';
 import type { PublicRoomState } from '../../types/match';
@@ -7,10 +14,13 @@ import { DraftTimer } from './DraftTimer';
 interface DraftHeaderProps {
   state: PublicRoomState;
   isHost: boolean;
+  isAdmin?: boolean;
 }
 
-export function DraftHeader({ state, isHost }: DraftHeaderProps) {
+export function DraftHeader({ state, isHost, isAdmin = false }: DraftHeaderProps) {
   const sendAction = useMatchStore((s) => s.sendAction);
+  const openModal = useMatchStore((s) => s.openModal);
+  const setAdminDrawerOpen = useMatchStore((s) => s.setAdminDrawerOpen);
   const turnTeam = state.draft.completed
     ? null
     : getDraftTurnTeam(state, state.draft.stepIndex);
@@ -73,6 +83,60 @@ export function DraftHeader({ state, isHost }: DraftHeaderProps) {
               <ArrowCounterClockwise size={14} weight="bold" />
               <span>撤销</span>
             </button>
+          ) : null}
+
+          {isAdmin ? (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  void sendAction('admin:toggleFreeze', { frozen: !state.adminControl.frozen })
+                }
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                  state.adminControl.frozen
+                    ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                    : 'border-rose-500/45 bg-rose-500/12 text-rose-200 hover:bg-rose-500/25'
+                }`}
+              >
+                {state.adminControl.frozen ? (
+                  <>
+                    <Play size={14} weight="fill" />
+                    <span>解冻</span>
+                  </>
+                ) : (
+                  <>
+                    <Snowflake size={14} weight="fill" />
+                    <span>冻结</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  openModal({
+                    kind: 'confirm',
+                    title: '仅重开 5EPL 选人',
+                    message: '保留当前 10 人名单与双队长，清空选人结果并重开蛇形选人？',
+                    confirmLabel: '确认重开',
+                    danger: true,
+                    onConfirm: async () => {
+                      await sendAction('admin:resetDraftOnly');
+                    }
+                  })
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-purple-400/45 bg-purple-500/14 px-2.5 py-2 text-xs font-semibold text-purple-200 hover:bg-purple-500/25 cursor-pointer"
+              >
+                <span>仅重选人</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdminDrawerOpen(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-purple-400/45 bg-purple-500/20 px-2.5 py-2 text-xs font-bold text-purple-100 hover:bg-purple-500/35 cursor-pointer"
+              >
+                <SlidersHorizontal size={14} weight="bold" />
+                <span>干涉台</span>
+              </button>
+            </>
           ) : null}
         </div>
       </div>

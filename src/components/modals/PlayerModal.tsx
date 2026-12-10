@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { ROLES } from '../../constants/game';
+import { ROLES, canManageRoom } from '../../constants/game';
 import { useMatchStore } from '../../store/useMatchStore';
 import type { Player } from '../../types/match';
 import { ModalShell } from '../common/ModalShell';
@@ -12,10 +12,11 @@ interface PlayerModalProps {
 export function PlayerModal({ player, onClose }: PlayerModalProps) {
   const serverState = useMatchStore((s) => s.serverState);
   const userId = useMatchStore((s) => s.userId);
+  const isAdmin = useMatchStore((s) => s.isAdmin);
   const sendAction = useMatchStore((s) => s.sendAction);
 
   const isEdit = Boolean(player);
-  const isHost = Boolean(serverState && userId && serverState.hostUserId === userId);
+  const isHost = canManageRoom(serverState, userId, isAdmin);
 
   const [name, setName] = useState(player?.name || '');
   const [elo, setElo] = useState(player ? String(player.elo) : '2100');

@@ -1,4 +1,14 @@
-import { Crown, Eye, PencilSimple, Plus, ShareNetwork, Trash } from '@phosphor-icons/react';
+import {
+  Crown,
+  Eye,
+  PencilSimple,
+  Plus,
+  ShareNetwork,
+  ShieldCheck,
+  Trash,
+  UserMinus,
+  UserPlus
+} from '@phosphor-icons/react';
 import { Avatar } from '../../components/common/Avatar';
 import { EloBadge } from '../../components/common/EloBadge';
 import { StatusDot } from '../../components/common/StatusDot';
@@ -10,9 +20,10 @@ interface RosterGridProps {
   state: PublicRoomState;
   userId: string | null;
   isHost: boolean;
+  isAdmin?: boolean;
 }
 
-export function RosterGrid({ state, userId, isHost }: RosterGridProps) {
+export function RosterGrid({ state, userId, isHost, isAdmin = false }: RosterGridProps) {
   const sendAction = useMatchStore((s) => s.sendAction);
   const openModal = useMatchStore((s) => s.openModal);
   const pushToast = useMatchStore((s) => s.pushToast);
@@ -208,21 +219,69 @@ export function RosterGrid({ state, userId, isHost }: RosterGridProps) {
         })}
       </div>
 
-      {state.spectators.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-2 border-t border-white/8 bg-[#0d0f15] px-4 py-3 text-xs text-slate-400">
-          <span className="inline-flex items-center gap-1.5 font-semibold text-slate-300">
-            <Eye size={14} weight="bold" />
-            <span>观战席：</span>
-          </span>
-          {state.spectators.map((sp) => (
-            <span
-              key={sp.userId}
-              className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#141720] px-2.5 py-1 text-xs text-slate-200"
-            >
-              <StatusDot status={sp.online ? 'online' : 'offline'} />
-              <span>{sp.name}</span>
-            </span>
-          ))}
+      {state.spectators.length > 0 || (state.admins && state.admins.length > 0) ? (
+        <div className="space-y-2 border-t border-white/8 bg-[#0d0f15] px-4 py-3 text-xs text-slate-400">
+          {state.admins && state.admins.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-purple-300">
+                <ShieldCheck size={14} weight="fill" />
+                <span>超级裁判席：</span>
+              </span>
+              {state.admins.map((adm) => (
+                <span
+                  key={adm.userId}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-purple-400/35 bg-purple-500/12 px-2.5 py-1 text-xs text-purple-100"
+                >
+                  <StatusDot status={adm.online ? 'online' : 'offline'} />
+                  <span>{adm.name}</span>
+                </span>
+              ))}
+            </div>
+          ) : null}
+
+          {state.spectators.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-300">
+                <Eye size={14} weight="bold" />
+                <span>观战席：</span>
+              </span>
+              {state.spectators.map((sp) => (
+                <span
+                  key={sp.userId}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#141720] px-2.5 py-1 text-xs text-slate-200"
+                >
+                  <StatusDot status={sp.online ? 'online' : 'offline'} />
+                  <span>{sp.name}</span>
+                  {isAdmin && !state.draft.started && state.players.length < 10 ? (
+                    <button
+                      type="button"
+                      title={`将 ${sp.name} 调入参赛席`}
+                      onClick={() => void sendAction('admin:moveToPlayer', { userId: sp.userId })}
+                      className="ml-0.5 rounded bg-emerald-500/20 p-0.5 text-emerald-300 hover:bg-emerald-500 hover:text-slate-950 cursor-pointer"
+                    >
+                      <UserPlus size={11} weight="bold" />
+                    </button>
+                  ) : null}
+                  {isAdmin ? (
+                    <button
+                      type="button"
+                      title={`将 ${sp.name} 踢出房间`}
+                      onClick={() =>
+                        void sendAction('admin:kickMember', {
+                          targetType: 'spectator',
+                          targetId: sp.userId,
+                          ban: false
+                        })
+                      }
+                      className="rounded bg-rose-500/20 p-0.5 text-rose-300 hover:bg-rose-500 hover:text-white cursor-pointer"
+                    >
+                      <UserMinus size={11} weight="bold" />
+                    </button>
+                  ) : null}
+                </span>
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

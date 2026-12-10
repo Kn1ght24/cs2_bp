@@ -317,6 +317,25 @@ body {
   animation: slideInUp 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes slideInRight {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.drawer-enter {
+  animation: slideInRight 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.admin-badge-glow {
+  box-shadow: 0 0 18px rgba(168, 85, 247, 0.22);
+}
+
 /* 离屏复制降级框 */
 .sr-only-clipboard {
   position: fixed;

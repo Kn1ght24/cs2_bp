@@ -14,6 +14,7 @@ import {
 import { Avatar } from '../../components/common/Avatar';
 import { EloBadge } from '../../components/common/EloBadge';
 import {
+  canManageRoom,
   computeMvpTally,
   computeSeriesSummary,
   getTeamName,
@@ -49,11 +50,12 @@ function buildScoreDrafts(state: PublicRoomState): DraftScoreMap {
 }
 
 export function PostmatchPanel({ state, userId }: PostmatchPanelProps) {
+  const isAdmin = useMatchStore((s) => s.isAdmin);
   const sendAction = useMatchStore((s) => s.sendAction);
   const pushToast = useMatchStore((s) => s.pushToast);
   const openModal = useMatchStore((s) => s.openModal);
 
-  const isHost = Boolean(userId && state.hostUserId === userId);
+  const isHost = canManageRoom(state, userId, isAdmin);
   const summary = computeSeriesSummary(state);
   const mvp = computeMvpTally(state);
   const myMvpVote = state.postmatch.mvpVotes.find((v) => v.voterUserId === userId) || null;

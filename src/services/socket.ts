@@ -10,6 +10,7 @@ export interface SocketCallbacks {
   onState: (state: PublicRoomState) => void;
   onTick: (tick: { timerSec: number; timerRunning: boolean }) => void;
   onNotice: (notice: { message: string; type?: ToastType }) => void;
+  onKicked: (payload: { reason: string; banned?: boolean }) => void;
 }
 
 class MatchSocketClient {
@@ -67,6 +68,14 @@ class MatchSocketClient {
           type: payload.type || 'info'
         });
       }
+    });
+
+    socket.on('room:kicked', (payload: { reason?: string; banned?: boolean }) => {
+      this.disconnect();
+      callbacks.onKicked({
+        reason: payload?.reason || '你已被管理员移出当前房间',
+        banned: Boolean(payload?.banned)
+      });
     });
   }
 

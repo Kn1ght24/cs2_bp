@@ -1,12 +1,18 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   ArrowRight,
+  CaretDown,
+  CaretUp,
   DiceFive,
   Eye,
   EyeSlash,
+  GlobeHemisphereWest,
+  Key,
   Lightning,
+  LinkSimple,
   MapTrifold,
   ShieldCheck,
+  SignOut,
   Sparkle,
   Trash,
   UploadSimple,
@@ -19,32 +25,53 @@ import {
   generateRoomCode,
   generateRoomPassword,
   loadPrefs,
+  sanitizeInviteParam,
   sanitizeRoomParam
 } from '../../services/prefs';
 import { useMatchStore } from '../../store/useMatchStore';
 
 export function LoginPage() {
   const entering = useMatchStore((s) => s.entering);
+  const isAdmin = useMatchStore((s) => s.isAdmin);
+  const adminEnabled = useMatchStore((s) => s.adminEnabled);
   const enterRoom = useMatchStore((s) => s.enterRoom);
+  const authenticateAdmin = useMatchStore((s) => s.authenticateAdmin);
+  const logoutAdmin = useMatchStore((s) => s.logoutAdmin);
+  const openModal = useMatchStore((s) => s.openModal);
   const pushToast = useMatchStore((s) => s.pushToast);
 
   const [initialPrefs] = useState(() => loadPrefs());
-  const [urlRoom] = useState(() =>
-    sanitizeRoomParam(new URLSearchParams(window.location.search).get('room'))
-  );
+  const [urlParams] = useState(() => {
+    const sp = new URLSearchParams(window.location.search);
+    return {
+      room: sanitizeRoomParam(sp.get('room')),
+      invite: sanitizeInviteParam(sp.get('invite'))
+    };
+  });
 
-  const [invitedMode, setInvitedMode] = useState(Boolean(urlRoom));
-  const [roomId, setRoomId] = useState(urlRoom || generateRoomCode());
+  const [invitedMode, setInvitedMode] = useState(Boolean(urlParams.room));
+  const [inviteToken, setInviteToken] = useState(urlParams.invite);
+  const [roomId, setRoomId] = useState(urlParams.room || generateRoomCode());
   const [roomPassword, setRoomPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [nickname, setNickname] = useState(initialPrefs.nickname);
   const [avatarColor, setAvatarColor] = useState(initialPrefs.avatarColor);
   const [avatarUrl, setAvatarUrl] = useState('');
+
+  const [adminExpanded, setAdminExpanded] = useState(Boolean(isAdmin));
+  const [adminKeyInput, setAdminKeyInput] = useState('');
+  const [showAdminKey, setShowAdminKey] = useState(false);
+  const [joinAsReferee, setJoinAsReferee] = useState(true);
+  const [verifyingAdmin, setVerifyingAdmin] = useState(false);
+
   const [fieldErrors, setFieldErrors] = useState<{
     nickname?: string;
     roomId?: string;
     password?: string;
   }>({});
+
+  const usingAdminBypass = Boolean(isAdmin || adminKeyInput.trim());
+  const passwordOptional = Boolean(inviteToken || usingAdminBypass);
 
   const handleAvatarFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -57,6 +84,20 @@ export function LoginPage() {
       pushToast(err instanceof Error ? err.message : '头像处理失败', 'warn');
     } finally {
       e.target.value = '';
+    }
+  };
+
+  const handleVerifyAdminOnly = async () => {
+    if (verifyingAdmin || !adminKeyInput.trim()) return;
+    setVerifyingAdmin(true);
+    try {
+      const ok = await authenticateAdmin(adminKeyInput);
+      if (ok) {
+        setAdminKeyInput('');
+        openModal({ kind: 'globalRooms' });
+      }
+    } finally {
+      setVerifyingAdmin(false);
     }
   };
 
@@ -75,7 +116,9 @@ export function LoginPage() {
     if (!cleanRoom) {
       nextErrors.roomId = '房间号需为 2~24 位字母、数字、短横线或下划线';
     }
-    if (cleanPass.length < 4 || cleanPass.length > 64) {
+    if (!passwordOptional && (cleanPass.length < 4 || cleanPass.length > 64)) {
+      nextErrors.password = '房间密码长度需为 4~64 位';
+    } else if (cleanPass && (cleanPass.length < 4 || cleanPass.length > 64)) {
       nextErrors.password = '房间密码长度需为 4~64 位';
     }
 
@@ -92,7 +135,10 @@ export function LoginPage() {
       password: cleanPass,
       nickname: cleanNick,
       avatarColor,
-      avatarUrl
+      avatarUrl,
+      ...(adminKeyInput.trim() ? { adminKey: adminKeyInput.trim() } : {}),
+      ...(usingAdminBypass ? { joinAsReferee } : {}),
+      ...(inviteToken ? { inviteToken } : {})
     });
   };
 
@@ -173,7 +219,15 @@ export function LoginPage() {
               </div>
 
               <form onSubmit={(e) => void handleSubmit(e)} className="p-5 sm:p-6 space-y-5">
-                {invitedMode ? (
+                {inviteToken && invitedMode ? (
+                  <div className="flex items-start gap-2.5 rounded-xl border border-emerald-400/45 bg-emerald-500/12 px-4 py-3 text-xs leading-relaxed text-emerald-100">
+                    <LinkSimple size={16} weight="bold" className="mt-0.5 shrink-0 text-emerald-300" />
+                    <span>
+                      你正在使用管理员定向直通邀请加入房间 <strong className="font-mono-num">#{roomId}</strong>
+                      ，无需输入房间密码，填写你的游戏 ID 即可入座。
+                    </span>
+                  </div>
+                ) : invitedMode ? (
                   <div className="flex items-start gap-2.5 rounded-xl border border-[#ff5500]/40 bg-[#ff5500]/12 px-4 py-3 text-xs leading-relaxed text-amber-100">
                     <Sparkle size={16} weight="fill" className="mt-0.5 shrink-0 text-[#ff7733]" />
                     <span>
@@ -285,6 +339,7 @@ export function LoginPage() {
                         type="button"
                         onClick={() => {
                           setInvitedMode(false);
+                          setInviteToken('');
                           setRoomId(generateRoomCode());
                         }}
                         className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#ff7733] transition hover:text-[#ff9966] cursor-pointer"
@@ -314,7 +369,7 @@ export function LoginPage() {
                         htmlFor="entry-room-pass"
                         className="font-mono-num text-[11px] font-semibold tracking-wider text-slate-300"
                       >
-                        PASSWORD / 房间密码
+                        {passwordOptional ? 'PASSWORD / 房间密码 (可留空)' : 'PASSWORD / 房间密码'}
                       </label>
                       <button
                         type="button"
@@ -334,11 +389,17 @@ export function LoginPage() {
                       <input
                         id="entry-room-pass"
                         type={showPassword ? 'text' : 'password'}
-                        required
+                        required={!passwordOptional}
                         maxLength={64}
                         value={roomPassword}
                         onChange={(e) => setRoomPassword(e.target.value)}
-                        placeholder="4~64 位密码"
+                        placeholder={
+                          inviteToken
+                            ? '直通邀请免填密码'
+                            : usingAdminBypass
+                            ? '管理员模式可免填密码'
+                            : '4~64 位密码'
+                        }
                         className="font-mono-num min-w-0 flex-1 bg-transparent px-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none"
                       />
                       <button
@@ -357,6 +418,105 @@ export function LoginPage() {
                   </div>
                 </div>
 
+                {/* Collapsible Admin / Referee Channel */}
+                {adminEnabled ? (
+                  <div className="rounded-xl border border-white/10 bg-[#0d0f15] overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setAdminExpanded((prev) => !prev)}
+                      className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-xs font-semibold text-slate-300 transition hover:bg-white/5 hover:text-white cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Key
+                          size={14}
+                          weight="bold"
+                          className={isAdmin ? 'text-purple-400' : 'text-slate-400'}
+                        />
+                        <span>
+                          {isAdmin
+                            ? '管理员 / 超级裁判通道（已激活）'
+                            : '管理员 / 裁判通道（可选，普通玩家无需展开）'}
+                        </span>
+                      </span>
+                      {adminExpanded ? <CaretUp size={14} /> : <CaretDown size={14} />}
+                    </button>
+
+                    {adminExpanded ? (
+                      <div className="border-t border-white/8 px-4 py-3.5 space-y-3">
+                        {isAdmin ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-purple-400/40 bg-purple-500/12 px-3 py-2">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-purple-200">
+                              <ShieldCheck size={15} weight="fill" className="text-purple-300" />
+                              <span>超级管理员会话已激活（可免房密空降任意房间）</span>
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openModal({ kind: 'globalRooms' })}
+                                className="inline-flex items-center gap-1 rounded-md bg-purple-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-purple-500 cursor-pointer"
+                              >
+                                <GlobeHemisphereWest size={12} weight="bold" />
+                                <span>全局房间大盘</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void logoutAdmin()}
+                                className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/6 px-2 py-1 text-[11px] text-slate-300 hover:text-white cursor-pointer"
+                              >
+                                <SignOut size={12} />
+                                <span>退出</span>
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            <div className="flex gap-2">
+                              <div className="flex flex-1 overflow-hidden rounded-lg border border-white/12 bg-[#12141b] focus-within:border-purple-400">
+                                <input
+                                  id="entry-admin-key"
+                                  type={showAdminKey ? 'text' : 'password'}
+                                  maxLength={128}
+                                  value={adminKeyInput}
+                                  onChange={(e) => setAdminKeyInput(e.target.value)}
+                                  placeholder="输入管理员密钥 ADMIN_KEY"
+                                  className="font-mono-num min-w-0 flex-1 bg-transparent px-3 py-2 text-xs text-white placeholder-slate-500 outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowAdminKey((prev) => !prev)}
+                                  aria-label={showAdminKey ? '隐藏管理员密钥' : '显示管理员密钥'}
+                                  className="inline-flex items-center border-l border-white/10 bg-white/4 px-2.5 text-slate-400 hover:text-white cursor-pointer"
+                                >
+                                  {showAdminKey ? <EyeSlash size={14} /> : <Eye size={14} />}
+                                </button>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={verifyingAdmin || !adminKeyInput.trim()}
+                                onClick={() => void handleVerifyAdminOnly()}
+                                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-purple-400/45 bg-purple-500/18 px-3 py-2 text-xs font-bold text-purple-200 hover:bg-purple-500/35 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
+                              >
+                                <GlobeHemisphereWest size={13} weight="bold" />
+                                <span>{verifyingAdmin ? '校验中...' : '打开控制台'}</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={joinAsReferee}
+                            onChange={(e) => setJoinAsReferee(e.target.checked)}
+                            className="h-3.5 w-3.5 accent-purple-500 cursor-pointer"
+                          />
+                          <span>以独立「超级裁判席」进房（不占用 10 人参赛席位，进房后可随时切换参战）</span>
+                        </label>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
                 <p className="text-xs leading-relaxed text-slate-400">
                   输入尚不存在的房间号将自动创建房间并成为房主/裁判；输入已有房间号及密码即可实时同步加入。
                 </p>
@@ -366,7 +526,13 @@ export function LoginPage() {
                   disabled={entering}
                   className="font-display group flex w-full items-center justify-center gap-2 rounded-xl bg-[#ff5500] px-5 py-3.5 text-sm font-bold tracking-wider text-white shadow-[0_8px_24px_rgba(255,85,0,0.3)] transition hover:bg-[#ff6b22] active:scale-[0.99] disabled:opacity-50 cursor-pointer"
                 >
-                  <span>{entering ? '正在连接服务器...' : '进入对局大厅'}</span>
+                  <span>
+                    {entering
+                      ? '正在连接服务器...'
+                      : usingAdminBypass
+                      ? '以管理员身份进入对局大厅'
+                      : '进入对局大厅'}
+                  </span>
                   <ArrowRight
                     size={16}
                     weight="bold"
