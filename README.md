@@ -5,11 +5,11 @@
 1. **点击即用 · 房号密码 + 邀请直达链接**：自定义玩家 ID 与头像（支持本地 PNG/JPEG/WebP 自动压缩裁剪或配色徽章），一键生成随机房号与密码；好友点击 `/?room=房间号` 邀请链接输入密码即可实时同步入座。
 2. **服务端权威联机与角色分工**：基于 Express Session + Socket.IO 的动作驱动同步模型，严格区分「超级裁判/管理员」、「房主/裁判」、「队长 A」、「队长 B」、「房间队员」与「观战席」操作权限；支持预导入名单认领、满员自动进观战席、断线刷新恢复与房主离房自动顺延。
 3. **超级管理员与赛事导播台**：在 `.env` 配置 `ADMIN_KEY` 后，可通过登录页「管理员/裁判通道」免房密空降任意房间（默认落座不占 10 人坑位的独立裁判席，可随时一键切换参战），或点击顶栏钥匙图标房内提权；支持强踢断连与房间黑名单、观战调度与赛中热替补、生成限时免密直通邀请、热移交队长袖标、一键战术冻结、时间线回滚与单图改判、分级重置、全房置顶裁判公告、透明审计日志以及全局房间大盘控制台。
-3. **5EPL 队长蛇形选人制**：支持自由指定双队长、3D 抛硬币（`crypto.randomInt`）决选人与 BP 先手、服务端统一驱动 30 秒倒计时，完整执行 `1-2-2-2-1` 蛇形选人、位置筛选并实时对比双队均分。
-4. **Major 决赛 BO5 地图 BP 制**：内置 11 张 CS2 地图暗黑电竞氛围底图与 2026 现役七图池配置，完整执行 `Ban-Ban-Pick×4-Decider` 流程、逐图 CT/T 选边、图 5 拼刀/选边规则配置与一键导出赛程公告/JSON。
-5. **观战席 Pick'Em 胜负竞猜**：5EPL 选人完成后开放胜负及 BO5 比分（`3-0`/`3-1`/`3-2`）实时竞猜，独立展示观战席与全房支持率风向；房主可控制封盘或仅限观战席参与，赛果出炉后自动封盘并验票结算。
-6. **赛后比分导出与 MVP 投票**：房主可逐图录入回合比分，系统自动判定 BO5 总比分与冠军归属，支持全员/观战席参与赛后 MVP 投票，并可一键复制赛后战报文本或导出下载完整战报 JSON。
-7. **现代前端架构 & 零外部 CDN 安全加固**：采用 React + Vite + TypeScript + Tailwind CSS v4 构建，字体、图标与地图资源全本地打包；坚持零内联样式与脚本、房间密码 scrypt 加盐哈希、CSRF Token、请求限流与最严 CSP 安全响应头。
+4. **5EPL 队长蛇形选人制**：支持自由指定双队长、3D 抛硬币（`crypto.randomInt`）决选人与 BP 先手、服务端统一驱动 30 秒倒计时，完整执行 `1-2-2-2-1` 蛇形选人、位置筛选并实时对比双队均分。
+5. **Major 决赛 BO5 地图 BP 制**：内置 11 张 CS2 地图暗黑电竞氛围底图与 2026 现役七图池配置，完整执行 `Ban-Ban-Pick×4-Decider` 流程、逐图 CT/T 选边、图 5 拼刀/选边规则配置与一键导出赛程公告/JSON。
+6. **观战席 Pick'Em 胜负竞猜**：5EPL 选人完成后开放胜负及 BO5 比分（`3-0`/`3-1`/`3-2`）实时竞猜，独立展示观战席与全房支持率风向；房主可控制封盘或仅限观战席参与，赛果出炉后自动封盘并验票结算。
+7. **赛后比分导出与 MVP 投票**：房主可逐图录入回合比分，系统自动判定 BO5 总比分与冠军归属，支持全员/观战席参与赛后 MVP 投票，并可一键复制赛后战报文本或导出下载完整战报 JSON。
+8. **现代前端架构 & 零外部 CDN 安全加固**：采用 React + Vite + TypeScript + Tailwind CSS v4 构建，字体、图标与地图资源全本地打包；坚持零内联样式与脚本、房间密码 scrypt 加盐哈希、CSRF Token、请求限流与最严 CSP 安全响应头。
 
 ## 环境要求与本地运行
 
@@ -36,9 +36,32 @@ npm test       # 运行核心引擎、安全策略与集成校验
 
 开发模式下可直接访问 Vite 服务 `http://127.0.0.1:5173`（已配置 `/api` 与 `/socket.io` 代理转发至本地后端）。
 
-## 云端部署（Docker / PaaS）
+## 云端部署（阿里云 / Docker / PaaS）
 
-本项目内置 `GET /healthz` 健康检查与多阶段生产级 `Dockerfile`（自动编译前端产物并精简运行时镜像），可直接部署至 Render、Railway、Zeabur、Fly.io 或任何支持 Node.js / Docker 的云服务器。
+本项目内置 `GET /healthz` 健康检查、阿里云 Ubuntu 一键部署脚本以及多阶段生产级 `Dockerfile`，可直接部署至阿里云 ECS / 轻量应用服务器、Render、Railway、Zeabur、Fly.io 或任何支持 Node.js / Docker 的云服务器。
+
+### 阿里云 Ubuntu 一键部署（Node.js 22 + PM2 + Nginx）
+
+适合 **中国内地阿里云 Ubuntu 22.04 / 24.04 LTS（或 Debian）** 服务器，脚本内置 `npmmirror` 国内加速源，自动完成 Node.js 22 安装、PM2 单实例守护与开机自启、Nginx WebSocket 反向代理及生产环境变量配置：
+
+1. **放行阿里云安全组端口**：在阿里云控制台放行入方向 **`22`**（SSH）、**`80`**（HTTP）与 **`443`**（HTTPS，如启用域名）；无需对外放行 `3000`。
+2. **首次纯 IP 一键部署**（暂无需域名，直接通过 `http://公网IP` 访问）：
+   ```bash
+   sudo apt update && sudo apt install -y git && sudo git clone https://github.com/Kn1ght24/cs2_bp.git /opt/cs2_bp && sudo bash /opt/cs2_bp/deploy/aliyun-ubuntu.sh
+   ```
+   > 首次部署会自动在 `/opt/cs2_bp/.env` 生成随机 `SESSION_SECRET` 与 `ADMIN_KEY`，并开启纯 IP 兼容模式（`COOKIE_SECURE=false`）。若不想开启超级管理员模式，可在命令末尾追加 `--no-admin`；海外服务器可追加 `--no-cn-mirror`。
+3. **后续绑定域名并一键升级 HTTPS**（完成域名 A 记录解析后执行，原有密钥自动保留）：
+   ```bash
+   sudo bash /opt/cs2_bp/deploy/aliyun-ubuntu.sh --domain 你的域名 --email 你的邮箱
+   ```
+4. **后续拉取最新代码并更新上线**（建议在无对局时执行）：
+   ```bash
+   sudo bash /opt/cs2_bp/deploy/update.sh
+   ```
+5. **常用运维命令**：
+   - 查看超级管理员密钥：`sudo grep '^ADMIN_KEY=' /opt/cs2_bp/.env`
+   - 查看服务实时日志：`pm2 logs cs2-hub`
+   - Nginx 参考模板：[deploy/nginx-cs2-hub.conf.example](./deploy/nginx-cs2-hub.conf.example) | PM2 配置：[deploy/ecosystem.config.cjs](./deploy/ecosystem.config.cjs)
 
 ### 必配生产环境变量
 

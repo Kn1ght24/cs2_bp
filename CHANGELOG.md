@@ -2,6 +2,19 @@
 
 ---
 
+## [2.2.1] - 2026-12-10
+
+### ✨ 新增功能
+*   **阿里云 Ubuntu 一键部署脚本 (`deploy/aliyun-ubuntu.sh`)**：针对中国内地阿里云 Ubuntu / Debian 服务器深度优化，内置 `npmmirror` 国内镜像加速源与 SHA256 安装包校验（支持官方源自动回退），自动完成 Node.js 22、PM2、Nginx 反向代理（含 Socket.IO WebSocket 长连接透传）及生产 `.env` 生成与健康检查验收。
+*   **无域名直连 & 一键平滑升级 HTTPS**：首次部署默认支持公网 IP 直接通过 `http://<公网IP>` 访问（自动设置 `COOKIE_SECURE=false` 与 `TRUST_PROXY=1`）；绑定域名后运行同脚本加 `--domain <域名>` 即可自动通过 Certbot 签发免费 HTTPS 证书，同时无缝保留原有密钥并将 `COOKIE_SECURE` 切换为 `true`。
+*   **日常极速更新脚本 (`deploy/update.sh`)**：支持一键检查工作区、拉取 `main` 最新代码、重新编译前端产物、零密钥丢失重启 PM2 单实例并自动执行 `/healthz` 健康校验。
+*   **标准化 PM2 / Nginx 运维模板**：新增 `deploy/ecosystem.config.cjs`（严格锁定单实例 `fork` 模式）与 `deploy/nginx-cs2-hub.conf.example`，并新增 `.gitattributes` 强制保障全平台 `.sh` 脚本均为 LF 行尾。
+
+### 📝 文档更新
+*   优化 `README.md` 功能列表编号并新增「阿里云 Ubuntu 一键部署」实战指南。
+
+---
+
 ## [2.2.0] - 2026-12-10
 
 ### ✨ 新增功能

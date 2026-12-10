@@ -1,0 +1,43 @@
+# CS2 In-House Hub Nginx 反向代理参考模板
+# 实际部署时可直接使用 deploy/aliyun-ubuntu.sh 自动生成并托管：
+#   1) /etc/nginx/conf.d/cs2-hub-map.conf （定义 map 升级指令）
+#   2) /etc/nginx/sites-available/cs2-hub （站点反向代理规则）
+
+# 1. WebSocket 连接升级映射（须放在 http {} 块顶层，如 /etc/nginx/conf.d/cs2-hub-map.conf）
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+# 2. 站点配置（放入 /etc/nginx/sites-available/cs2-hub 并软链至 sites-enabled）
+server {
+    listen 80;
+    listen [::]:80;
+
+    # 无域名直接通过公网 IP 访问时可使用: server_name _;
+    # 有域名时替换为你的域名，例如: server_name bp.example.com;
+    server_name bp.example.com;
+
+    # 限制请求体大小（与后端 express.json limit 及头像 Base64 上传限制匹配）
+    client_max_body_size 1m;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+
+        # Socket.IO WebSocket 长连接升级必需请求头
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
+        # 单层反代下直接将真实连接 IP 写入 X-Forwarded-For，防止客户端伪造代理头绕过限流
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # 延长长连接空闲超时，防止选人/BP 阶段无操作断连
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_buffering off;
+    }
+}
