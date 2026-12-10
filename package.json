@@ -1,0 +1,15 @@
+{
+  "name": "cs2-inhouse-hub",
+  "version": "1.1.0",
+  "description": "CS2 内战组织平台：房间号密码准入 + 5EPL 队长蛇形选人 + Major 决赛 BO5 地图 BP",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-session": "^1.18.1",
+    "socket.io": "^4.8.1"
+  }
+}
