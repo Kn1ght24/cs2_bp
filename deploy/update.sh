@@ -115,7 +115,15 @@ log_info "正在从 origin/${BRANCH} 拉取最新代码..."
 git pull --ff-only origin "$BRANCH"
 
 log_info "正在安装依赖并重新编译前端产物..."
-npm ci --registry="$NPM_REGISTRY"
+if ! npm ci --registry="$NPM_REGISTRY"; then
+  if [[ "$NPM_REGISTRY" != "https://registry.npmjs.org" ]]; then
+    log_warn "镜像源 (${NPM_REGISTRY}) 依赖拉取失败（可能部分最新版本尚未同步），自动回退官方源 https://registry.npmjs.org ..."
+    npm_config_registry="https://registry.npmjs.org" npm ci --registry="https://registry.npmjs.org" --fetch-retries=4 --fetch-retry-mintimeout=5000
+  else
+    log_err "npm ci 安装依赖失败。"
+    exit 1
+  fi
+fi
 npm run build
 
 if [[ ! -f "$APP_DIR/dist/index.html" ]]; then

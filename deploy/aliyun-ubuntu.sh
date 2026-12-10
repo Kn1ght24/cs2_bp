@@ -299,7 +299,15 @@ fi
 
 if ! command -v pm2 >/dev/null 2>&1; then
   log_info "正在全局安装 PM2..."
-  npm install -g pm2 --registry="$NPM_REGISTRY"
+  if ! npm install -g pm2 --registry="$NPM_REGISTRY"; then
+    if [[ "$NPM_REGISTRY" != "https://registry.npmjs.org" ]]; then
+      log_warn "镜像源安装 PM2 失败，尝试回退官方源 https://registry.npmjs.org ..."
+      npm_config_registry="https://registry.npmjs.org" npm install -g pm2 --registry="https://registry.npmjs.org" --fetch-retries=4 --fetch-retry-mintimeout=5000
+    else
+      log_err "PM2 全局安装失败。"
+      exit 1
+    fi
+  fi
 fi
 
 PM2_BIN="$(command -v pm2 || true)"
@@ -341,10 +349,22 @@ if [[ -r /proc/meminfo ]]; then
   fi
 fi
 
+run_npm_ci() {
+  if ! npm ci --registry="$NPM_REGISTRY"; then
+    if [[ "$NPM_REGISTRY" != "https://registry.npmjs.org" ]]; then
+      log_warn "镜像源 (${NPM_REGISTRY}) 依赖拉取失败（可能部分最新版本尚未同步），自动回退官方源 https://registry.npmjs.org ..."
+      npm_config_registry="https://registry.npmjs.org" npm ci --registry="https://registry.npmjs.org" --fetch-retries=4 --fetch-retry-mintimeout=5000
+    else
+      log_err "npm ci 安装依赖失败。"
+      return 1
+    fi
+  fi
+}
+
 log_info "正在安装依赖并编译前端静态产物..."
 (
   cd "$APP_DIR"
-  npm ci --registry="$NPM_REGISTRY"
+  run_npm_ci
   npm run build
 )
 
@@ -520,7 +540,7 @@ fi
 log_info "正在等待后端健康检查通过 (http://127.0.0.1:${APP_PORT}/healthz)..."
 HEALTH_OK=0
 for _ in $(seq 1 15); do
-  if curl -fsS "http://127.0.0.1:${APP_PORT}/healthz" | grep -q '"ok":true'; then
+  if curl -fsS "http://127.0.0.1:${APP_PORT}/healthz" 2>/dev/null | grep -q '"ok":true'; then
     HEALTH_OK=1
     break
   fi

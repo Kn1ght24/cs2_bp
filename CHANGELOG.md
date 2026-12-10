@@ -2,6 +2,13 @@
 
 ---
 
+## [2.2.3] - 2026-12-10
+
+### 🐛 问题修复
+*   **增加 npm 官方源自动回退机制**：针对 `registry.npmmirror.com` 镜像偶尔未同步最新依赖 tarball（如 `@fontsource/plus-jakarta-sans@5.3.1` 返回 `E404`）的场景，为 `deploy/aliyun-ubuntu.sh` 与 `deploy/update.sh` 中的 `npm ci` 及全局安装 `PM2` 步骤增加自动回退 `https://registry.npmjs.org`（配合重试参数）的兜底策略，并静默健康检查轮询初始连接提示。
+
+---
+
 ## [2.2.2] - 2026-12-10
 
 ### 🐛 问题修复
