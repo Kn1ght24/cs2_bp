@@ -78,7 +78,14 @@ test('输入清洗与白名单校验阻断畸形输入与 SVG XSS 载体', () =>
   assert.equal(sanitizeAvatarUrl(''), '');
   assert.equal(sanitizeAvatarUrl(null), '');
   const validPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB';
+  const validJpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+  const validWebp = 'data:image/webp;base64,UklGRiQAAABXRUJQVlA4';
   assert.equal(sanitizeAvatarUrl(validPng), validPng);
+  assert.equal(sanitizeAvatarUrl(validJpeg), validJpeg);
+  assert.equal(sanitizeAvatarUrl(validWebp), validWebp);
+  assert.equal(sanitizeAvatarUrl('data:image/png;base64,SGVsbG8gd29ybGQ='), null);
+  assert.equal(sanitizeAvatarUrl('data:image/jpeg;base64,iVBORw0KGgoAAAANSUhEUg=='), null);
+  assert.equal(sanitizeAvatarUrl('data:image/webp;base64,UklGRiQAAABBVkk='), null);
   assert.equal(sanitizeAvatarUrl('data:image/svg+xml;base64,PHN2Zz4='), null);
   assert.equal(sanitizeAvatarUrl('javascript:alert(1)'), null);
   assert.equal(sanitizeAvatarUrl('https://evil.example/a.png'), null);
@@ -142,5 +149,7 @@ test('allowedMethodsMiddleware 与 securityHeadersMiddleware 正确设置响应�
   assert.equal(headers['x-frame-options'], 'DENY');
   assert.equal(headers['cache-control'], 'no-store');
   assert.match(headers['content-security-policy'], /script-src 'self'/);
+  assert.match(headers['content-security-policy'], /img-src 'self' data: blob:/);
   assert.doesNotMatch(headers['content-security-policy'], /unsafe-inline/);
+  assert.doesNotMatch(headers['content-security-policy'], /unsafe-eval/);
 });

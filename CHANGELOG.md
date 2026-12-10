@@ -2,6 +2,17 @@
 
 ---
 
+## [2.2.5] - 2026-12-10
+
+### 🐛 问题修复
+*   **修复首页上传头像报错「图片读取失败」的问题**：生产环境严格 CSP（`img-src 'self' data:`）会拦截 `URL.createObjectURL` 生成的 `blob:` 图片资源加载；现重构 `src/services/avatar.ts` 彻底移除 `blob:` 临时链接依赖，改用「`createImageBitmap` 主路径 + `FileReader` `data:` URL 回退路径」双通道解码，同时填充深色背景底色以防透明 PNG/WebP 转 JPEG 变黑，并在超限时自动二次降质压缩及兼容空/非标准 MIME 类型文件。
+*   **强化文件选择重置与跨平台过滤**：优化 `src/features/login/LoginPage.tsx` 上传回调的表单值清空引用及 `accept` 扩展名列表。
+
+### 🔒 安全加固
+*   **放行本地图像解码与魔数白名单校验**：更新 `server/security.js` 中 `CSP_HEADER` 的 `img-src` 为 `'self' data: blob:`（保持零 `unsafe-inline` / `unsafe-eval`），并在前后端同步实施真实文件头魔数校验（仅放行标准 PNG / JPEG / WebP），拦截伪造头字节的恶意载荷。
+
+---
+
 ## [2.2.4] - 2026-12-10
 
 ### 📝 文档更新

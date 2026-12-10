@@ -465,7 +465,9 @@ test('前端构建产物严格 CSP 兼容性与静态资源托管校验', async 
   const csp = htmlRes.headers.get('content-security-policy') || '';
   assert.match(csp, /script-src 'self'/);
   assert.match(csp, /style-src 'self'/);
+  assert.match(csp, /img-src 'self' data: blob:/);
   assert.doesNotMatch(csp, /unsafe-inline/);
+  assert.doesNotMatch(csp, /unsafe-eval/);
 
   const html = await htmlRes.text();
   assert.match(html, /<script type="module"[^>]+src="\/assets\/[^"]+\.js"/);
@@ -486,4 +488,51 @@ test('前端构建产物严格 CSP 兼容性与静态资源托管校验', async 
   assert.equal(jsRes.status, 200);
   assert.equal(cssRes.status, 200);
   assert.equal(iconRes.status, 200);
+});
+
+test('头像上传魔数校验与零 blob URL 读取策略验证', async (t) => {
+  const avatarServiceSource = fs.readFileSync(
+    path.join(__dirname, '..', 'src', 'services', 'avatar.ts'),
+    'utf8'
+  );
+  assert.doesNotMatch(avatarServiceSource, /createObjectURL/);
+
+  const appCtx = createApp({ nodeEnv: 'test', cookieSecure: false });
+  await new Promise((resolve) => appCtx.server.listen(0, '127.0.0.1', resolve));
+  const { port } = appCtx.server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  t.after(async () => {
+    await appCtx.close();
+  });
+
+  const client = new HttpSessionClient(baseUrl);
+  await client.request('/api/me');
+
+  // 伪造 PNG 头魔数的恶意载荷必须被拒绝
+  const forgedRes = await client.request('/api/room/enter', {
+    method: 'POST',
+    body: {
+      roomId: 'AVATAR-01',
+      password: 'pass1234',
+      nickname: 'BadAvatar',
+      avatarUrl: 'data:image/png;base64,SGVsbG8gd29ybGQ='
+    }
+  });
+  assert.equal(forgedRes.status, 400);
+
+  // 合法 JPEG 魔数头像可以顺利建房并同步至玩家公开状态
+  const validJpegAvatar = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+  const okRes = await client.request('/api/room/enter', {
+    method: 'POST',
+    body: {
+      roomId: 'AVATAR-01',
+      password: 'pass1234',
+      nickname: 'GoodAvatar',
+      avatarColor: '#4ea1f3',
+      avatarUrl: validJpegAvatar
+    }
+  });
+  assert.equal(okRes.status, 200);
+  assert.equal(okRes.data.state.players[0].avatarUrl, validJpegAvatar);
 });

@@ -74,7 +74,8 @@ export function LoginPage() {
   const passwordOptional = Boolean(inviteToken || usingAdminBypass);
 
   const handleAvatarFile = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const input = e.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
     try {
       const dataUrl = await compressAvatarFile(file);
@@ -83,7 +84,7 @@ export function LoginPage() {
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '头像处理失败', 'warn');
     } finally {
-      e.target.value = '';
+      input.value = '';
     }
   };
 
@@ -254,7 +255,7 @@ export function LoginPage() {
                           <input
                             id="avatar-file-input"
                             type="file"
-                            accept="image/png,image/jpeg,image/webp"
+                            accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
                             onChange={(e) => void handleAvatarFile(e)}
                             className="sr-only"
                           />

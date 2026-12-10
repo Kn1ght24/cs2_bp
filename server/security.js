@@ -19,7 +19,7 @@ const CSP_HEADER = [
   "script-src 'self'",
   "style-src 'self'",
   "font-src 'self'",
-  "img-src 'self' data:",
+  "img-src 'self' data: blob:",
   "connect-src 'self' ws: wss:",
   "object-src 'none'",
   "frame-ancestors 'none'",
@@ -151,7 +151,46 @@ function sanitizeColor(raw, fallback = '#e6b800') {
 }
 
 /**
- * 严格允许 png/jpeg/webp Base64 Data URL，阻断 SVG/脚本载荷与超长图片；空值返回 ''，非法返回 null。
+ * 核验 Base64 头像载荷前 12 字节文件头魔数，确保声明 MIME 与真实图像格式一致。
+ */
+function hasValidImageMagicBytes(mimeSubtype, base64Payload) {
+  if (typeof base64Payload !== 'string' || !base64Payload) return false;
+  const head = base64Payload.slice(0, Math.min(base64Payload.length, 16));
+  let buf;
+  try {
+    buf = Buffer.from(head, 'base64');
+  } catch {
+    return false;
+  }
+
+  if (mimeSubtype === 'png') {
+    return (
+      buf.length >= 8 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47 &&
+      buf[4] === 0x0d &&
+      buf[5] === 0x0a &&
+      buf[6] === 0x1a &&
+      buf[7] === 0x0a
+    );
+  }
+  if (mimeSubtype === 'jpeg') {
+    return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (mimeSubtype === 'webp') {
+    return (
+      buf.length >= 12 &&
+      buf.toString('ascii', 0, 4) === 'RIFF' &&
+      buf.toString('ascii', 8, 12) === 'WEBP'
+    );
+  }
+  return false;
+}
+
+/**
+ * 严格允许 png/jpeg/webp Base64 Data URL，阻断 SVG/脚本载荷、伪造魔数与超长图片；空值返回 ''，非法返回 null。
  */
 function sanitizeAvatarUrl(raw) {
   if (raw === undefined || raw === null || raw === '') return '';
@@ -159,7 +198,13 @@ function sanitizeAvatarUrl(raw) {
   const trimmed = raw.trim();
   if (!trimmed) return '';
   if (trimmed.length > 120000) return null;
-  return AVATAR_DATA_URL_RE.test(trimmed) ? trimmed : null;
+
+  const match = AVATAR_DATA_URL_RE.exec(trimmed);
+  if (!match) return null;
+
+  const commaIdx = trimmed.indexOf(',');
+  const payload = commaIdx >= 0 ? trimmed.slice(commaIdx + 1) : '';
+  return hasValidImageMagicBytes(match[1], payload) ? trimmed : null;
 }
 
 function clampElo(raw, fallback = 2000) {
