@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const { createApp } = require('../server/index');
 
@@ -401,4 +403,49 @@ test('真多人实时联机闭环与全链路安全策略集成验证', async (t
     }
   }
   assert.equal(hit429, true);
+});
+
+test('前端构建产物严格 CSP 兼容性与静态资源托管校验', async (t) => {
+  const distHtmlPath = path.join(__dirname, '..', 'dist', 'index.html');
+  assert.equal(
+    fs.existsSync(distHtmlPath),
+    true,
+    '缺少 dist/index.html，请先运行 npm run build'
+  );
+
+  const appCtx = createApp({ nodeEnv: 'test', cookieSecure: false });
+  await new Promise((resolve) => appCtx.server.listen(0, '127.0.0.1', resolve));
+  const { port } = appCtx.server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  t.after(async () => {
+    await appCtx.close();
+  });
+
+  const htmlRes = await fetch(`${baseUrl}/`);
+  assert.equal(htmlRes.status, 200);
+  const csp = htmlRes.headers.get('content-security-policy') || '';
+  assert.match(csp, /script-src 'self'/);
+  assert.match(csp, /style-src 'self'/);
+  assert.doesNotMatch(csp, /unsafe-inline/);
+
+  const html = await htmlRes.text();
+  assert.match(html, /<script type="module"[^>]+src="\/assets\/[^"]+\.js"/);
+  assert.match(html, /<link rel="stylesheet"[^>]+href="\/assets\/[^"]+\.css"/);
+  assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>[\s\S]*?<\/script>/i);
+  assert.doesNotMatch(html, /<style[\s>]/i);
+  assert.doesNotMatch(html, /\sstyle=/i);
+
+  const scriptMatch = html.match(/src="(\/assets\/[^"]+\.js)"/);
+  const styleMatch = html.match(/href="(\/assets\/[^"]+\.css)"/);
+  assert.ok(scriptMatch && styleMatch);
+
+  const [jsRes, cssRes, iconRes] = await Promise.all([
+    fetch(`${baseUrl}${scriptMatch[1]}`),
+    fetch(`${baseUrl}${styleMatch[1]}`),
+    fetch(`${baseUrl}/favicon.svg`)
+  ]);
+  assert.equal(jsRes.status, 200);
+  assert.equal(cssRes.status, 200);
+  assert.equal(iconRes.status, 200);
 });

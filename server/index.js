@@ -1,5 +1,6 @@
 require('dotenv').config();
 const crypto = require('crypto');
+const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const express = require('express');
@@ -224,7 +225,10 @@ function createApp(options = {}) {
   });
 
   app.use(sessionMiddleware);
-  app.use(express.static(path.join(__dirname, '..', 'public'), { etag: true, index: 'index.html' }));
+  const distDir = path.join(__dirname, '..', 'dist');
+  const publicDir = path.join(__dirname, '..', 'public');
+  const staticDir = fs.existsSync(path.join(distDir, 'index.html')) ? distDir : publicDir;
+  app.use(express.static(staticDir, { etag: true, index: 'index.html' }));
 
   function requireCsrf(req, res, next) {
     const expected = req.session?.csrfToken;

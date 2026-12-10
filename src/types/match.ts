@@ -1,0 +1,174 @@
+export type Phase = 'lobby' | 'draft' | 'veto' | 'summary';
+export type NavPhase = 'login' | Phase;
+export type UserRole = 'host' | 'captainA' | 'captainB' | 'player' | 'spectator';
+export type TeamKey = 'A' | 'B';
+export type SideChoice = 'CT' | 'T';
+export type DeciderSideMode = 'KNIFE' | 'A_CT' | 'A_T';
+
+export interface RoomMeta {
+  title: string;
+  teamAName: string;
+  teamBName: string;
+  firstPickTeam: TeamKey;
+  firstVetoTeam: TeamKey;
+  coinResult: string | null;
+  coinFlippedAt: number;
+}
+
+export interface Player {
+  id: string;
+  ownerUserId: string | null;
+  online: boolean;
+  name: string;
+  elo: number;
+  role: string;
+  color: string;
+  avatarUrl: string;
+}
+
+export interface Spectator {
+  userId: string;
+  online: boolean;
+  name: string;
+  color: string;
+}
+
+export interface DraftHistoryItem {
+  step: number;
+  team: TeamKey;
+  playerId: string;
+  auto?: boolean;
+}
+
+export interface DraftState {
+  started: boolean;
+  completed: boolean;
+  stepIndex: number;
+  teamA: string[];
+  teamB: string[];
+  history: DraftHistoryItem[];
+  timerSec: number;
+  timerRunning: boolean;
+}
+
+export interface VetoAwaitingSide {
+  mapId: string;
+  mapNum: number;
+  pickedBy: TeamKey;
+  sidePicker: TeamKey;
+}
+
+export interface VetoBan {
+  mapId: string;
+  by: TeamKey;
+  stepNum: number;
+}
+
+export interface VetoPick {
+  mapId: string;
+  mapNum: number;
+  pickedBy: TeamKey;
+  sidePicker: TeamKey;
+  side: SideChoice;
+}
+
+export interface VetoDecider {
+  mapId: string;
+  sideMode: DeciderSideMode;
+}
+
+export type VetoHistoryItem =
+  | { type: 'BAN'; mapId: string; by: TeamKey }
+  | ({ type: 'PICK' } & VetoPick);
+
+export interface VetoState {
+  started: boolean;
+  completed: boolean;
+  stepIndex: number;
+  awaitingSide: VetoAwaitingSide | null;
+  bans: VetoBan[];
+  picks: VetoPick[];
+  decider: VetoDecider | null;
+  history: VetoHistoryItem[];
+}
+
+export interface PublicRoomState {
+  version: number;
+  roomId: string;
+  phase: Phase;
+  hostUserId: string | null;
+  room: RoomMeta;
+  players: Player[];
+  spectators: Spectator[];
+  onlineCount: number;
+  spectatorCount: number;
+  captains: {
+    A: string | null;
+    B: string | null;
+  };
+  activeMapIds: string[];
+  draft: DraftState;
+  veto: VetoState;
+}
+
+export interface MeResponse {
+  ok: boolean;
+  csrfToken: string;
+  authenticated: boolean;
+  userId: string | null;
+  roomId: string | null;
+  role: UserRole | null;
+  state: PublicRoomState | null;
+}
+
+export interface EnterRoomPayload {
+  roomId: string;
+  password: string;
+  nickname: string;
+  avatarColor: string;
+  avatarUrl: string;
+}
+
+export interface EnterRoomResponse {
+  ok: boolean;
+  created: boolean;
+  userId: string;
+  roomId: string;
+  role: UserRole;
+  state: PublicRoomState;
+}
+
+export interface ActionAck {
+  ok: boolean;
+  message?: string;
+  stateVersion?: number;
+}
+
+export type ToastType = 'info' | 'success' | 'warn' | 'error';
+
+export interface ToastItem {
+  id: string;
+  message: string;
+  type: ToastType;
+}
+
+export type ModalState =
+  | {
+      kind: 'confirm';
+      title: string;
+      message: string;
+      confirmLabel?: string;
+      danger?: boolean;
+      onConfirm: () => void | Promise<void>;
+    }
+  | {
+      kind: 'player';
+      player: Player | null;
+    }
+  | {
+      kind: 'bulkImport';
+    }
+  | {
+      kind: 'mapPool';
+    }
+  | null;
