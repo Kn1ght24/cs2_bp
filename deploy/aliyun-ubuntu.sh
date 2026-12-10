@@ -139,14 +139,16 @@ if [[ -n "$DOMAIN" ]]; then
   DOMAIN="${DOMAIN#http://}"
   DOMAIN="${DOMAIN#https://}"
   DOMAIN="${DOMAIN%%/*}"
-  if [[ ! "$DOMAIN" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$ ]]; then
+  DOMAIN_RE='^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$'
+  if [[ ! "$DOMAIN" =~ $DOMAIN_RE ]]; then
     log_err "域名格式不合法: $DOMAIN（示例: bp.example.com）"
     exit 1
   fi
 fi
 
 if [[ -n "$EMAIL" ]]; then
-  if [[ "$EMAIL" =~ [[:space:]\'\"\\\;\<\>] || [[ ! "$EMAIL" =~ ^[^@]+@[^@]+\.[^@]+$ ]]; then
+  EMAIL_RE='^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+  if [[ ! "$EMAIL" =~ $EMAIL_RE ]]; then
     log_err "邮箱格式不合法: $EMAIL"
     exit 1
   fi
