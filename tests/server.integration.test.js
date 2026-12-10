@@ -1,0 +1,404 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { createApp } = require('../server/index');
+
+class HttpSessionClient {
+  constructor(baseUrl) {
+    this.baseUrl = baseUrl;
+    this.cookies = new Map();
+    this.csrfToken = '';
+  }
+
+  _storeCookies(headers) {
+    const rawList = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : [];
+    for (const raw of rawList) {
+      const pair = raw.split(';')[0];
+      const eq = pair.indexOf('=');
+      if (eq > 0) {
+        const name = pair.slice(0, eq).trim();
+        const val = pair.slice(eq + 1).trim();
+        if (!val) this.cookies.delete(name);
+        else this.cookies.set(name, val);
+      }
+    }
+  }
+
+  cookieHeader() {
+    return [...this.cookies.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
+  }
+
+  async request(path, { method = 'GET', body, csrf = true } = {}) {
+    const headers = {};
+    const cookieStr = this.cookieHeader();
+    if (cookieStr) headers.Cookie = cookieStr;
+    if (csrf && method !== 'GET' && this.csrfToken) {
+      headers['X-CSRF-Token'] = this.csrfToken;
+    }
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
+
+    const res = await fetch(`${this.baseUrl}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined
+    });
+    this._storeCookies(res.headers);
+    const data = await res.json().catch(() => null);
+    if (data && typeof data.csrfToken === 'string') {
+      this.csrfToken = data.csrfToken;
+    }
+    return { status: res.status, headers: res.headers, data };
+  }
+}
+
+class MiniSocketClient {
+  constructor(wsUrl, cookieHeader = '') {
+    this.wsUrl = wsUrl;
+    this.cookieHeader = cookieHeader;
+    this.ws = null;
+    this.nextAckId = 1;
+    this.pendingAcks = new Map();
+    this.states = [];
+    this.stateWaiters = [];
+  }
+
+  connect() {
+    return new Promise((resolve, reject) => {
+      const options = this.cookieHeader ? { headers: { Cookie: this.cookieHeader } } : undefined;
+      const ws = new WebSocket(this.wsUrl, options);
+      this.ws = ws;
+      let settled = false;
+
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          reject(new Error('Socket handshake timeout'));
+        }
+      }, 4000);
+
+      ws.addEventListener('message', (evt) => {
+        const msg = String(evt.data || '');
+        if (msg === '2') {
+          ws.send('3');
+          return;
+        }
+        if (msg.startsWith('0')) {
+          ws.send('40');
+          return;
+        }
+        if (msg.startsWith('40')) {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve();
+          }
+          return;
+        }
+        if (msg.startsWith('44')) {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            reject(new Error(msg.slice(2) || 'Socket auth rejected'));
+          }
+          return;
+        }
+        if (msg.startsWith('43')) {
+          const bracketIdx = msg.indexOf('[');
+          if (bracketIdx > 2) {
+            const ackId = Number(msg.slice(2, bracketIdx));
+            const resolver = this.pendingAcks.get(ackId);
+            if (resolver) {
+              this.pendingAcks.delete(ackId);
+              const parsed = JSON.parse(msg.slice(bracketIdx));
+              resolver(parsed[0]);
+            }
+          }
+          return;
+        }
+        if (msg.startsWith('42')) {
+          const [eventName, payload] = JSON.parse(msg.slice(2));
+          if (eventName === 'room:state' && payload) {
+            this.states.push(payload);
+            const remaining = [];
+            for (const waiter of this.stateWaiters) {
+              if (waiter.predicate(payload)) {
+                clearTimeout(waiter.timer);
+                waiter.resolve(payload);
+              } else {
+                remaining.push(waiter);
+              }
+            }
+            this.stateWaiters = remaining;
+          }
+        }
+      });
+
+      ws.addEventListener('error', () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          reject(new Error('WebSocket error'));
+        }
+      });
+    });
+  }
+
+  latestState() {
+    return this.states.length ? this.states[this.states.length - 1] : null;
+  }
+
+  waitForState(predicate, timeoutMs = 4000) {
+    const latest = this.latestState();
+    if (latest && predicate(latest)) return Promise.resolve(latest);
+
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.stateWaiters = this.stateWaiters.filter((w) => w.resolve !== resolve);
+        reject(new Error('Timed out waiting for room:state'));
+      }, timeoutMs);
+      this.stateWaiters.push({ predicate, resolve, timer });
+    });
+  }
+
+  emitAction(type, payload = {}) {
+    const ackId = this.nextAckId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingAcks.delete(ackId);
+        reject(new Error(`Action ${type} ack timeout`));
+      }, 4000);
+      this.pendingAcks.set(ackId, (res) => {
+        clearTimeout(timer);
+        resolve(res);
+      });
+      this.ws.send(`42${ackId}${JSON.stringify(['room:action', { type, payload }])}`);
+    });
+  }
+
+  close() {
+    for (const w of this.stateWaiters) clearTimeout(w.timer);
+    this.stateWaiters = [];
+    this.pendingAcks.clear();
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      this.ws.close();
+    }
+  }
+}
+
+test('真多人实时联机闭环与全链路安全策略集成验证', async (t) => {
+  const appCtx = createApp({
+    nodeEnv: 'test',
+    cookieSecure: false,
+    enterRateLimitMax: 15
+  });
+
+  await new Promise((resolve) => appCtx.server.listen(0, '127.0.0.1', resolve));
+  const { port } = appCtx.server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const wsUrl = `ws://127.0.0.1:${port}/socket.io/?EIO=4&transport=websocket`;
+
+  const activeSockets = [];
+  t.after(async () => {
+    for (const s of activeSockets) s.close();
+    await appCtx.close();
+  });
+
+  // 1. 健康检查、方法白名单与安全响应头
+  const health = await fetch(`${baseUrl}/healthz`);
+  assert.equal(health.status, 200);
+  const healthJson = await health.json();
+  assert.equal(healthJson.ok, true);
+
+  const delRes = await fetch(`${baseUrl}/api/me`, { method: 'DELETE' });
+  assert.equal(delRes.status, 405);
+
+  const hostClient = new HttpSessionClient(baseUrl);
+  const me1 = await hostClient.request('/api/me');
+  assert.equal(me1.status, 200);
+  assert.equal(me1.data.authenticated, false);
+  assert.equal(me1.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(me1.headers.get('x-frame-options'), 'DENY');
+  assert.equal(me1.headers.get('cache-control'), 'no-store');
+  const csp = me1.headers.get('content-security-policy');
+  assert.match(csp, /script-src 'self'/);
+  assert.doesNotMatch(csp, /unsafe-inline/);
+
+  // 2. 无 CSRF 拒绝与恶意 SVG 头像拦截
+  const noCsrf = await hostClient.request('/api/room/enter', {
+    method: 'POST',
+    csrf: false,
+    body: { roomId: 'CLOUD1', password: 'pass1234', nickname: 'Host' }
+  });
+  assert.equal(noCsrf.status, 403);
+
+  const svgReject = await hostClient.request('/api/room/enter', {
+    method: 'POST',
+    body: {
+      roomId: 'CLOUD1',
+      password: 'pass1234',
+      nickname: 'Host',
+      avatarUrl: 'data:image/svg+xml;base64,PHN2Zy8+'
+    }
+  });
+  assert.equal(svgReject.status, 400);
+
+  // 3. 未认证 Socket 连接被拒
+  const anonSocket = new MiniSocketClient(wsUrl);
+  activeSockets.push(anonSocket);
+  await assert.rejects(() => anonSocket.connect(), /UNAUTHORIZED/);
+
+  // 4. 房主建房 + 玩家 B 加房 + 错误密码拒绝
+  const createRes = await hostClient.request('/api/room/enter', {
+    method: 'POST',
+    body: { roomId: 'CLOUD-88', password: 'secret88', nickname: 'HostLeader', avatarColor: '#e6b800' }
+  });
+  assert.equal(createRes.status, 200);
+  assert.equal(createRes.data.created, true);
+  assert.equal(createRes.data.role, 'host');
+
+  const capBClient = new HttpSessionClient(baseUrl);
+  await capBClient.request('/api/me');
+  const wrongPass = await capBClient.request('/api/room/enter', {
+    method: 'POST',
+    body: { roomId: 'CLOUD-88', password: 'wrongpass', nickname: 'CapBUser' }
+  });
+  assert.equal(wrongPass.status, 403);
+
+  const joinB = await capBClient.request('/api/room/enter', {
+    method: 'POST',
+    body: { roomId: 'CLOUD-88', password: 'secret88', nickname: 'CapBUser', avatarColor: '#4ea1f3' }
+  });
+  assert.equal(joinB.status, 200);
+  assert.equal(joinB.data.created, false);
+  assert.equal(joinB.data.role, 'captainB');
+
+  // 5. 连接双端 Socket，房主补满 10 人后让第 11 人（观战者）加入并连 Socket
+  const hostSock = new MiniSocketClient(wsUrl, hostClient.cookieHeader());
+  const capBSock = new MiniSocketClient(wsUrl, capBClient.cookieHeader());
+  activeSockets.push(hostSock, capBSock);
+  await Promise.all([hostSock.connect(), capBSock.connect()]);
+
+  const fillAck = await hostSock.emitAction('player:fillDemo');
+  assert.equal(fillAck.ok, true);
+
+  await capBSock.waitForState((s) => s.players.length === 10);
+
+  const specClient = new HttpSessionClient(baseUrl);
+  await specClient.request('/api/me');
+  const joinSpec = await specClient.request('/api/room/enter', {
+    method: 'POST',
+    body: { roomId: 'CLOUD-88', password: 'secret88', nickname: 'CasterObs' }
+  });
+  assert.equal(joinSpec.status, 200);
+  assert.equal(joinSpec.data.role, 'spectator');
+
+  const specSock = new MiniSocketClient(wsUrl, specClient.cookieHeader());
+  activeSockets.push(specSock);
+  await specSock.connect();
+  await hostSock.waitForState((s) => s.spectatorCount === 1);
+
+  // 6. 房主抛硬币并开启 5EPL 选人，验证三端同步及权限控制
+  const coinAck = await hostSock.emitAction('coin:flip');
+  assert.equal(coinAck.ok, true);
+
+  const startDraftAck = await hostSock.emitAction('draft:start');
+  assert.equal(startDraftAck.ok, true);
+  const draftState = await capBSock.waitForState((s) => s.phase === 'draft' && s.draft.started);
+
+  // 观战者试图选人必须被拒绝
+  const specPickAck = await specSock.emitAction('draft:pick', {
+    playerId: draftState.players.find(
+      (p) => !draftState.draft.teamA.includes(p.id) && !draftState.draft.teamB.includes(p.id)
+    ).id
+  });
+  assert.equal(specPickAck.ok, false);
+
+  // 如果是 A 先手，先由房主选 step 0，让 step 1 轮到队长 B，再测试队长 B 真实远程选人
+  if (draftState.room.firstPickTeam === 'A') {
+    const pick0Id = draftState.players.find(
+      (p) => !draftState.draft.teamA.includes(p.id) && !draftState.draft.teamB.includes(p.id)
+    ).id;
+    assert.equal((await hostSock.emitAction('draft:pick', { playerId: pick0Id })).ok, true);
+  }
+
+  const stateForB = await capBSock.waitForState((s) => {
+    if (s.phase !== 'draft' || !s.draft.started || s.draft.completed) return false;
+    const seq = ['A', 'B', 'B', 'A', 'A', 'B', 'B', 'A'];
+    const base = seq[s.draft.stepIndex];
+    const turn = s.room.firstPickTeam === 'A' ? base : base === 'A' ? 'B' : 'A';
+    return turn === 'B';
+  });
+  const pickByBId = stateForB.players.find(
+    (p) => !stateForB.draft.teamA.includes(p.id) && !stateForB.draft.teamB.includes(p.id)
+  ).id;
+  const bPickAck = await capBSock.emitAction('draft:pick', { playerId: pickByBId });
+  assert.equal(bPickAck.ok, true);
+  await specSock.waitForState((s) => s.draft.teamB.includes(pickByBId));
+
+  // 7. 自动补齐选人并走完 BO5 地图 BP 至 summary
+  assert.equal((await hostSock.emitAction('draft:autoComplete')).ok, true);
+  assert.equal((await hostSock.emitAction('veto:start')).ok, true);
+  const vetoStartState = await capBSock.waitForState((s) => s.phase === 'veto');
+
+  const vetoSteps = [
+    { type: 'BAN', team: 'A' },
+    { type: 'BAN', team: 'B' },
+    { type: 'PICK', team: 'A', sidePicker: 'B', side: 'CT' },
+    { type: 'PICK', team: 'B', sidePicker: 'A', side: 'T' },
+    { type: 'PICK', team: 'A', sidePicker: 'B', side: 'T' },
+    { type: 'PICK', team: 'B', sidePicker: 'A', side: 'CT' }
+  ];
+
+  const maps = vetoStartState.activeMapIds;
+  const firstVeto = vetoStartState.room.firstVetoTeam;
+  const resolveTeam = (logical) => (firstVeto === 'A' ? logical : logical === 'A' ? 'B' : 'A');
+
+  for (let i = 0; i < vetoSteps.length; i += 1) {
+    const step = vetoSteps[i];
+    const actTeam = resolveTeam(step.team);
+    const actSocket = actTeam === 'A' ? hostSock : capBSock;
+    assert.equal((await actSocket.emitAction('veto:map', { mapId: maps[i] })).ok, true);
+    if (step.type === 'PICK') {
+      const sideTeam = resolveTeam(step.sidePicker);
+      const sideSocket = sideTeam === 'A' ? hostSock : capBSock;
+      assert.equal((await sideSocket.emitAction('veto:side', { side: step.side })).ok, true);
+    }
+  }
+
+  const vetoDone = await specSock.waitForState((s) => s.veto.completed && s.veto.decider?.mapId === maps[6]);
+  assert.equal(vetoDone.veto.decider.mapId, maps[6]);
+
+  assert.equal((await hostSock.emitAction('phase:set', { phase: 'summary' })).ok, true);
+  const summaryState = await capBSock.waitForState((s) => s.phase === 'summary');
+  assert.equal(summaryState.draft.teamA.length, 5);
+  assert.equal(summaryState.draft.teamB.length, 5);
+
+  // 8. 刷新 /api/me 恢复会话与状态，以及退出销毁会话
+  const refreshMe = await capBClient.request('/api/me');
+  assert.equal(refreshMe.status, 200);
+  assert.equal(refreshMe.data.authenticated, true);
+  assert.equal(refreshMe.data.state.phase, 'summary');
+
+  const exitRes = await capBClient.request('/api/room/exit', { method: 'POST', body: {} });
+  assert.equal(exitRes.status, 200);
+  const afterExitMe = await capBClient.request('/api/me');
+  assert.equal(afterExitMe.data.authenticated, false);
+
+  // 9. 触发进房限流（enterRateLimitMax: 15）
+  const spamClient = new HttpSessionClient(baseUrl);
+  await spamClient.request('/api/me');
+  let hit429 = false;
+  for (let i = 0; i < 20; i += 1) {
+    const r = await spamClient.request('/api/room/enter', {
+      method: 'POST',
+      body: { roomId: 'CLOUD-88', password: 'badpassword', nickname: 'Spam' }
+    });
+    if (r.status === 429) {
+      hit429 = true;
+      break;
+    }
+  }
+  assert.equal(hit429, true);
+});

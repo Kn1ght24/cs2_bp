@@ -3,8 +3,13 @@
   "version": "1.1.0",
   "description": "CS2 内战组织平台：房间号密码准入 + 5EPL 队长蛇形选人 + Major 决赛 BO5 地图 BP",
   "main": "server/index.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test tests/*.test.js"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
