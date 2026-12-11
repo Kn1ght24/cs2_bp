@@ -2,6 +2,14 @@
 
 ---
 
+## [2.4.1] - 2026-12-11
+
+### 🧪 测试与联调能力新增
+*   **新增 1v1 单挑排位赛多端 Playwright + CDP E2E 回归套件**（[tests/e2e/duel_1v1_playwright.py](tests/e2e/duel_1v1_playwright.py)）：使用 4 个独立无头浏览器上下文模拟 12 人进房切座、ELO 防篡改批量导入、Ready Check 点名音效与标题交替闪烁、三舞台并行录分、选手自助报分确认、舞台实时押注、弃权判负 (FF)、桌面/平板/手机三断点响应式零溢出校验、CDP WebSocket 负载监控与真实 `.json` 文件下载导出检验。
+*   在 `package.json` 新增 `npm run test:e2e` 一键回归脚本入口。
+
+---
+
 ## [2.4.0] - 2026-12-11
 
 ### ✨ 新增功能
