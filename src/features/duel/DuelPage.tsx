@@ -1,8 +1,8 @@
+import { useState } from 'react';
 import {
   ArrowRight,
   FlagCheckered,
   Lightning,
-  MapPin,
   PlusCircle,
   Trophy
 } from '@phosphor-icons/react';
@@ -13,6 +13,7 @@ import { DuelMatchesPanel } from './DuelMatchesPanel';
 import { DuelPickemCard } from './DuelPickemCard';
 import { DuelStageCard } from './DuelStageCard';
 import { DuelStandingsTable } from './DuelStandingsTable';
+import { DuelSwissPoolDiagram } from './DuelSwissPoolDiagram';
 
 export function DuelPage() {
   const serverState = useMatchStore((s) => s.serverState);
@@ -20,8 +21,20 @@ export function DuelPage() {
   const isAdmin = useMatchStore((s) => s.isAdmin);
   const sendAction = useMatchStore((s) => s.sendAction);
   const openModal = useMatchStore((s) => s.openModal);
+  const [focusedStage, setFocusedStage] = useState<number | null>(null);
 
   if (!serverState) return null;
+
+  const handleFocusStage = (stageNum: number) => {
+    setFocusedStage(stageNum);
+    const el = document.getElementById(`duel-stage-${stageNum}`);
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    window.setTimeout(() => {
+      setFocusedStage((prev) => (prev === stageNum ? null : prev));
+    }, 1800);
+  };
 
   const isHost = canManageRoom(serverState, userId, isAdmin);
   const duel = serverState.duel;
@@ -74,12 +87,11 @@ export function DuelPage() {
             <span className="font-mono-num rounded bg-[#ff5500]/20 px-2 py-0.5 text-[11px] font-bold text-[#ff884d]">
               1V1 SOLO RANKED // 三舞台瑞士轮
             </span>
-            <span className="font-mono-num inline-flex items-center gap-1 rounded border border-emerald-400/35 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
-              <MapPin size={11} weight="fill" />
-              固定地图：{duel.config.fixedMapName}
-            </span>
-            <span className="font-mono-num rounded border border-white/12 bg-white/5 px-2 py-0.5 text-[11px] text-slate-300">
+            <span className="font-mono-num rounded border border-emerald-400/35 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
               {duel.config.ruleNote}
+            </span>
+            <span className="font-mono-num rounded border border-sky-400/30 bg-sky-500/10 px-2 py-0.5 text-[11px] text-sky-200">
+              起始排位分 {duel.config.startRating}（5E ELO 作种子排序）
             </span>
           </div>
 
@@ -167,10 +179,21 @@ export function DuelPage() {
               myPlayerId={myPlayerId}
               userId={userId}
               isHost={isHost}
+              highlighted={focusedStage === slot.stage}
             />
           );
         })}
       </div>
+
+      {/* Interactive Swiss Pool Diagram */}
+      <DuelSwissPoolDiagram
+        duel={duel}
+        myPlayerId={myPlayerId}
+        isHost={isHost}
+        openStageNums={openStageNums}
+        busyPlayerIds={busyPlayerIds}
+        onFocusStage={handleFocusStage}
+      />
 
       {/* Standings + Queue & Results */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">

@@ -71,20 +71,13 @@ export const MAX_PLAYERS = 10;
 export const MAX_PLAYERS_1V1 = 16;
 export const MAX_SPECTATORS = 6;
 export const DUEL_MAX_ROUNDS = 7;
-
-export const DUEL_PRESET_MAPS = [
-  'aim_map',
-  'aim_redline',
-  'am_grass',
-  'de_mirage 中路',
-  'de_dust2 A大'
-] as const;
+export const DUEL_START_RATING = 1000;
 
 export const DUEL_PRESET_RULES = [
-  'MR8 (先拿9分)',
-  'MR12 (先拿13分)',
-  'AK·M4 步枪局 (MR8)',
-  'AWP 单挑局 (MR8)'
+  'MR35 (先拿35分)',
+  'AK·M4 步枪局 (MR35)',
+  'AWP 单挑局 (MR35)',
+  'MR16 (先拿16分)'
 ] as const;
 
 export const DRAFT_SEQUENCE: readonly TeamKey[] = ['A', 'B', 'B', 'A', 'A', 'B', 'B', 'A'];

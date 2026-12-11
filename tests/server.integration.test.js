@@ -671,11 +671,10 @@ test('1v1 单挑排位赛三舞台并行、自助报分确认、舞台押注与�
   assert.equal(soloSummary.seriesFormat, '1V1');
   assert.equal(soloSummary.maxPlayers, 16);
 
-  // 配置固定地图并开赛，验证三舞台并行
+  // 配置 MR35 规则并开赛，验证统一起始 1000 分、5E 种子与三舞台并行
   assert.equal(
     (await hostSock.emitAction('duel:updateConfig', {
-      fixedMapName: 'aim_map',
-      ruleNote: 'MR8 (先拿9分)',
+      ruleNote: 'MR35 (先拿35分)',
       seedingMode: 'elo',
       totalRounds: 2
     })).ok,
@@ -684,6 +683,9 @@ test('1v1 单挑排位赛三舞台并行、自助报分确认、舞台押注与�
   assert.equal((await hostSock.emitAction('duel:start')).ok, true);
 
   let duelState = await p2Sock.waitForState((s) => s.phase === 'duel' && s.duel.started);
+  assert.equal(duelState.duel.config.startRating, 1000);
+  assert.equal(duelState.duel.swissPools.rounds.length, 1);
+  assert.equal(duelState.duel.swissPools.rounds[0].buckets[0].key, '0-0');
   const liveMatches = duelState.duel.matches.filter((m) => m.status === 'live');
   assert.equal(liveMatches.length, 3);
   assert.equal(duelState.duel.matches.filter((m) => m.status === 'queued').length, 1);
@@ -698,8 +700,8 @@ test('1v1 单挑排位赛三舞台并行、自助报分确认、舞台押注与�
     assert.equal(
       (await hostSock.emitAction('duel:submitScore', {
         matchId: firstStageMatch.id,
-        score1: 9,
-        score2: 4
+        score1: 35,
+        score2: 20
       })).ok,
       true
     );
@@ -723,12 +725,12 @@ test('1v1 单挑排位赛三舞台并行、自助报分确认、舞台押注与�
     true
   );
 
-  // p2 提交自助报分 9:6 -> 等待确认 -> 房主批准并推进第 1 轮剩余场次
+  // p2 提交自助报分 35:26 -> 等待确认 -> 房主批准并推进第 1 轮剩余场次
   assert.equal(
     (await p2Sock.emitAction('duel:submitScore', {
       matchId: p2Match.id,
-      score1: p2Match.p1Id === p2PlayerId ? 9 : 6,
-      score2: p2Match.p1Id === p2PlayerId ? 6 : 9
+      score1: p2Match.p1Id === p2PlayerId ? 35 : 26,
+      score2: p2Match.p1Id === p2PlayerId ? 26 : 35
     })).ok,
     true
   );
@@ -751,8 +753,8 @@ test('1v1 单挑排位赛三舞台并行、自助报分确认、舞台押注与�
     assert.equal(
       (await hostSock.emitAction('duel:submitScore', {
         matchId: remLive[0].id,
-        score1: 9,
-        score2: 5
+        score1: 35,
+        score2: 24
       })).ok,
       true
     );

@@ -4,20 +4,13 @@ const { sanitizeText, clampElo } = require('./security');
 const MAX_PLAYERS_1V1 = 16;
 const DUEL_STAGE_COUNT = 3;
 const DUEL_MAX_ROUNDS = 7;
-
-const DUEL_PRESET_MAPS = [
-  'aim_map',
-  'aim_redline',
-  'am_grass',
-  'de_mirage 中路',
-  'de_dust2 A大'
-];
+const DUEL_START_RATING = 1000;
 
 const DUEL_PRESET_RULES = [
-  'MR8 (先拿9分)',
-  'MR12 (先拿13分)',
-  'AK·M4 步枪局 (MR8)',
-  'AWP 单挑局 (MR8)'
+  'MR35 (先拿35分)',
+  'AK·M4 步枪局 (MR35)',
+  'AWP 单挑局 (MR35)',
+  'MR16 (先拿16分)'
 ];
 
 function getRecommendedSwissRounds(playerCount) {
@@ -33,13 +26,13 @@ function createEmptyDuel() {
     startedAt: null,
     finishedAt: null,
     config: {
-      fixedMapName: DUEL_PRESET_MAPS[0],
       ruleNote: DUEL_PRESET_RULES[0],
       totalRounds: 3,
       autoRounds: true,
       seedingMode: 'elo',
       allowPlayerReport: true,
-      stageCount: DUEL_STAGE_COUNT
+      stageCount: DUEL_STAGE_COUNT,
+      startRating: DUEL_START_RATING
     },
     currentRound: 0,
     participants: [],
@@ -123,23 +116,43 @@ function syncDuelParticipantProfiles(state) {
 }
 
 /**
- * 全量按完成顺序重算所有对局的单挑排位分变动、实时榜单、荣誉头衔与预言帝数据。
+ * 判断战绩池色调：胜多负少为 high，持平为 neutral，负多胜少为 low。
+ */
+function resolvePoolTone(wins, losses) {
+  if (wins > losses) return 'high';
+  if (wins < losses) return 'low';
+  return 'neutral';
+}
+
+/**
+ * 全量按轮次归档瑞士轮战绩池，并按完成顺序重算所有对局的单挑排位分变动、实时榜单与荣誉头衔。
  */
 function recomputeDuelMetrics(state) {
   const duel = ensureDuelState(state);
   syncDuelParticipantProfiles(state);
 
+  const baseStartRating = clampElo(duel.config?.startRating, DUEL_START_RATING);
   const statsMap = new Map();
   const opponentMap = new Map();
+  const roundPreRecords = new Map();
+
   for (const part of duel.participants) {
+    const seedElo = clampElo(part.seedElo ?? part.startRating, 2000);
+    const seedRank = Number.isInteger(part.seedRank) ? part.seedRank : 1;
+    const startRating = clampElo(part.startRating ?? baseStartRating, DUEL_START_RATING);
+    part.seedElo = seedElo;
+    part.startRating = startRating;
+
     statsMap.set(part.playerId, {
       playerId: part.playerId,
       name: part.name,
       color: part.color,
       avatarUrl: part.avatarUrl || '',
       ownerUserId: part.ownerUserId || null,
-      startRating: clampElo(part.startRating, 2000),
-      rating: clampElo(part.startRating, 2000),
+      seedElo,
+      seedRank,
+      startRating,
+      rating: startRating,
       ratingDelta: 0,
       wins: 0,
       losses: 0,
@@ -155,6 +168,96 @@ function recomputeDuelMetrics(state) {
       withdrawnRound: part.withdrawnRound || null
     });
     opponentMap.set(part.playerId, new Set());
+    roundPreRecords.set(part.playerId, { wins: 0, losses: 0 });
+  }
+
+  // 第一遍：按轮次顺序快照每场对局开打前的双方战绩池，构建 swissPools.rounds
+  const roundNums = [...new Set(duel.matches.map((m) => m.round))].sort((a, b) => a - b);
+  const swissRounds = [];
+
+  for (const r of roundNums) {
+    const roundMatches = duel.matches
+      .filter((m) => m.round === r)
+      .sort((a, b) => (a.orderInRound || 0) - (b.orderInRound || 0));
+
+    const bucketMap = new Map();
+    for (const m of roundMatches) {
+      const r1 = roundPreRecords.get(m.p1Id) || { wins: 0, losses: 0 };
+      const r2 = m.p2Id ? roundPreRecords.get(m.p2Id) || { wins: 0, losses: 0 } : null;
+
+      m.p1RecordBefore = { wins: r1.wins, losses: r1.losses };
+      m.p2RecordBefore = r2 ? { wins: r2.wins, losses: r2.losses } : null;
+
+      let poolKey = `${r1.wins}-${r1.losses}`;
+      let crossPool = false;
+      let poolTone = resolvePoolTone(r1.wins, r1.losses);
+      let maxWins = r1.wins;
+      let minLosses = r1.losses;
+
+      if (r2 && (r1.wins !== r2.wins || r1.losses !== r2.losses)) {
+        crossPool = true;
+        poolTone = 'mixed';
+        const firstIsHigher = r1.wins > r2.wins || (r1.wins === r2.wins && r1.losses <= r2.losses);
+        const top = firstIsHigher ? r1 : r2;
+        const bot = firstIsHigher ? r2 : r1;
+        poolKey = `${top.wins}-${top.losses} / ${bot.wins}-${bot.losses}`;
+        maxWins = top.wins;
+        minLosses = top.losses;
+      }
+
+      m.poolKey = poolKey;
+      m.crossPool = crossPool;
+      m.poolTone = poolTone;
+
+      let bucket = bucketMap.get(poolKey);
+      if (!bucket) {
+        bucket = {
+          key: poolKey,
+          label: crossPool ? `${poolKey} 跨池` : `${poolKey} 池`,
+          tone: poolTone,
+          crossPool,
+          maxWins,
+          minLosses,
+          matchIds: []
+        };
+        bucketMap.set(poolKey, bucket);
+      }
+      bucket.matchIds.push(m.id);
+    }
+
+    const sortedBuckets = [...bucketMap.values()]
+      .sort((a, b) => {
+        if (b.maxWins !== a.maxWins) return b.maxWins - a.maxWins;
+        if (a.minLosses !== b.minLosses) return a.minLosses - b.minLosses;
+        if (a.crossPool !== b.crossPool) return a.crossPool ? 1 : -1;
+        return a.key.localeCompare(b.key);
+      })
+      .map(({ key, label, tone, crossPool, matchIds }) => ({
+        key,
+        label,
+        tone,
+        crossPool,
+        matchIds
+      }));
+
+    swissRounds.push({
+      round: r,
+      buckets: sortedBuckets
+    });
+
+    // 本轮已完结对局更新累计战绩，供下一轮分池快照使用
+    for (const m of roundMatches) {
+      if (m.status === 'bye' && m.p1Id) {
+        const rec = roundPreRecords.get(m.p1Id);
+        if (rec) rec.wins += 1;
+      } else if (m.status === 'completed' && m.winnerId) {
+        const wRec = roundPreRecords.get(m.winnerId);
+        if (wRec) wRec.wins += 1;
+        const loserId = m.winnerId === m.p1Id ? m.p2Id : m.p1Id;
+        const lRec = loserId ? roundPreRecords.get(loserId) : null;
+        if (lRec) lRec.losses += 1;
+      }
+    }
   }
 
   // 非完结对局清理旧结算快照
@@ -167,6 +270,7 @@ function recomputeDuelMetrics(state) {
     }
   }
 
+  // 第二遍：按完成先后顺序重算实时排位分、连胜、净胜与爆冷纪录
   const settledMatches = duel.matches
     .filter((m) => m.status === 'completed' || m.status === 'bye')
     .sort((a, b) => {
@@ -177,7 +281,8 @@ function recomputeDuelMetrics(state) {
       return (a.orderInRound || 0) - (b.orderInRound || 0);
     });
 
-  let bestUpset = null;
+  let bestRatingUpset = null;
+  let bestSeedUpset = null;
   let closestMatchCandidate = null;
 
   for (const m of settledMatches) {
@@ -249,18 +354,37 @@ function recomputeDuelMetrics(state) {
     m.marginMultiplier = marginMultiplier;
     m.ratingDelta = delta;
 
-    // 爆冷判定：赛前排位分低于对手（rL > rW）即构成下克上
-    const upsetGap = rL - rW;
-    if (upsetGap > 0) {
+    // 爆冷判定：优先按实时排位分倒挂（rL > rW），首轮同分阶段兼顾 5E 种子分倒挂
+    const ratingUpsetGap = rL - rW;
+    if (ratingUpsetGap > 0) {
       if (
-        !bestUpset ||
-        upsetGap > bestUpset.upsetGap ||
-        (upsetGap === bestUpset.upsetGap && delta > bestUpset.delta)
+        !bestRatingUpset ||
+        ratingUpsetGap > bestRatingUpset.gap ||
+        (ratingUpsetGap === bestRatingUpset.gap && delta > bestRatingUpset.delta)
       ) {
-        bestUpset = {
+        bestRatingUpset = {
+          kind: 'rating',
           winnerStats,
           loserStats,
-          upsetGap,
+          gap: ratingUpsetGap,
+          delta,
+          match: m
+        };
+      }
+    }
+
+    const seedUpsetGap = loserStats.seedElo - winnerStats.seedElo;
+    if (seedUpsetGap > 0) {
+      if (
+        !bestSeedUpset ||
+        seedUpsetGap > bestSeedUpset.gap ||
+        (seedUpsetGap === bestSeedUpset.gap && delta > bestSeedUpset.delta)
+      ) {
+        bestSeedUpset = {
+          kind: 'seed',
+          winnerStats,
+          loserStats,
+          gap: seedUpsetGap,
           delta,
           match: m
         };
@@ -305,13 +429,37 @@ function recomputeDuelMetrics(state) {
     if (b.buchholz !== a.buchholz) return b.buchholz - a.buchholz;
     if (b.rating !== a.rating) return b.rating - a.rating;
     if (b.roundsFor !== a.roundsFor) return b.roundsFor - a.roundsFor;
-    if (b.startRating !== a.startRating) return b.startRating - a.startRating;
+    if (b.seedElo !== a.seedElo) return b.seedElo - a.seedElo;
     return a.name.localeCompare(b.name);
   });
 
   standings.forEach((st, idx) => {
     st.rank = idx + 1;
   });
+
+  // 当前全员实时战绩桶（用于池子图顶部总览与快捷追踪）
+  const currentBucketMap = new Map();
+  for (const st of standings) {
+    const key = `${st.wins}-${st.losses}`;
+    let b = currentBucketMap.get(key);
+    if (!b) {
+      b = {
+        key,
+        wins: st.wins,
+        losses: st.losses,
+        tone: resolvePoolTone(st.wins, st.losses),
+        playerIds: []
+      };
+      currentBucketMap.set(key, b);
+    }
+    b.playerIds.push(st.playerId);
+  }
+  const currentBuckets = [...currentBucketMap.values()].sort((a, b) => {
+    if (b.wins !== a.wins) return b.wins - a.wins;
+    return a.losses - b.losses;
+  });
+
+  const bestUpset = bestRatingUpset || bestSeedUpset;
 
   // 趣味荣誉头衔
   const awards = [];
@@ -338,7 +486,10 @@ function recomputeDuelMetrics(state) {
         playerId: bestUpset.winnerStats.playerId,
         playerName: bestUpset.winnerStats.name,
         playerColor: bestUpset.winnerStats.color,
-        metric: `逆袭 +${bestUpset.upsetGap} 分差 (+${bestUpset.delta})`
+        metric:
+          bestUpset.kind === 'rating'
+            ? `逆袭 +${bestUpset.gap} 分差 (+${bestUpset.delta})`
+            : `逆袭 5E 种子 +${bestUpset.gap} 分差 (+${bestUpset.delta})`
       });
     }
 
@@ -433,7 +584,11 @@ function recomputeDuelMetrics(state) {
     standings,
     awards,
     pickemLeaderboard,
-    opponentMap
+    opponentMap,
+    swissPools: {
+      rounds: swissRounds,
+      currentBuckets
+    }
   };
 }
 
@@ -565,10 +720,14 @@ function generateSwissRoundMatches(state) {
       }
       orderedIds = shuffled;
     } else {
-      // 按 ELO 降序折半种子交叉配对，使强手首轮错峰
+      // 按 5E ELO 种子降序折半交叉配对，使强手首轮错峰
       const byElo = [...duel.participants]
         .filter((p) => !p.withdrawn)
-        .sort((a, b) => b.startRating - a.startRating || a.name.localeCompare(b.name))
+        .sort(
+          (a, b) =>
+            (b.seedElo ?? b.startRating) - (a.seedElo ?? a.startRating) ||
+            a.name.localeCompare(b.name)
+        )
         .map((p) => p.playerId);
       orderedIds = byElo;
     }
@@ -701,11 +860,6 @@ function applyDuelAction(state, actorUserId, type, safePayload = {}, helpers = {
       if (!isHost) return { ok: false, message: '仅房主或管理员可调整单挑配置' };
       if (duel.started) return { ok: false, message: '单挑排位赛已开启，无法修改开赛配置' };
 
-      if (safePayload.fixedMapName !== undefined) {
-        const cleanMap = sanitizeText(safePayload.fixedMapName, 36);
-        if (!cleanMap) return { ok: false, message: '固定单挑地图名不能为空' };
-        duel.config.fixedMapName = cleanMap;
-      }
       if (safePayload.ruleNote !== undefined) {
         const cleanRule = sanitizeText(safePayload.ruleNote, 48);
         duel.config.ruleNote = cleanRule || DUEL_PRESET_RULES[0];
@@ -756,15 +910,25 @@ function applyDuelAction(state, actorUserId, type, safePayload = {}, helpers = {
         : Math.max(1, Math.min(DUEL_MAX_ROUNDS, Number(duel.config.totalRounds) || 3));
       const finalRounds = Math.min(maxPossibleRounds, desiredRounds);
 
+      // 计算初始 5E ELO 种子序号（1..N），全体排位起始分统一从 DUEL_START_RATING (1000) 起步
+      const seedSorted = [...state.players].sort(
+        (a, b) => clampElo(b.elo, 2000) - clampElo(a.elo, 2000) || a.name.localeCompare(b.name)
+      );
+      const seedRankById = new Map(seedSorted.map((p, idx) => [p.id, idx + 1]));
+
       state.duel = {
         ...createEmptyDuel(),
         started: true,
         completed: false,
         startedAt: Date.now(),
         config: {
-          ...duel.config,
+          ruleNote: duel.config.ruleNote || DUEL_PRESET_RULES[0],
           totalRounds: finalRounds,
-          stageCount: DUEL_STAGE_COUNT
+          autoRounds: Boolean(duel.config.autoRounds),
+          seedingMode: duel.config.seedingMode === 'random' ? 'random' : 'elo',
+          allowPlayerReport: Boolean(duel.config.allowPlayerReport),
+          stageCount: DUEL_STAGE_COUNT,
+          startRating: DUEL_START_RATING
         },
         currentRound: 0,
         participants: state.players.map((p) => ({
@@ -773,7 +937,9 @@ function applyDuelAction(state, actorUserId, type, safePayload = {}, helpers = {
           name: p.name,
           color: p.color,
           avatarUrl: p.avatarUrl || '',
-          startRating: clampElo(p.elo, 2000),
+          seedElo: clampElo(p.elo, 2000),
+          seedRank: seedRankById.get(p.id) || 1,
+          startRating: DUEL_START_RATING,
           withdrawn: false,
           withdrawnRound: null
         })),
@@ -793,13 +959,13 @@ function applyDuelAction(state, actorUserId, type, safePayload = {}, helpers = {
           actorUserId,
           resolveActorDisplayName(state, actorUserId),
           '开启 1v1 排位赛',
-          `${state.players.length} 人参赛 · 固定地图 ${state.duel.config.fixedMapName} · 共 ${finalRounds} 轮`
+          `${state.players.length} 人参赛 · ${state.duel.config.ruleNote} · 统一起始 ${DUEL_START_RATING} 分 · 共 ${finalRounds} 轮`
         );
       }
 
       return {
         ok: true,
-        notice: `1v1 单挑排位赛开启！${state.players.length} 名选手 · 固定地图 ${state.duel.config.fixedMapName} · 三舞台已就位`,
+        notice: `1v1 单挑排位赛开启！${state.players.length} 名选手 · ${state.duel.config.ruleNote} · 统一起始 ${DUEL_START_RATING} 分`,
         sideEffects: { stopTimer: true }
       };
     }
@@ -1262,7 +1428,7 @@ function applyDuelAction(state, actorUserId, type, safePayload = {}, helpers = {
 
 function buildPublicDuelState(state, onlineSet = new Set()) {
   const duel = ensureDuelState(state);
-  const { standings, awards, pickemLeaderboard } = recomputeDuelMetrics(state);
+  const { standings, awards, pickemLeaderboard, swissPools } = recomputeDuelMetrics(state);
 
   const stageCount = duel.config?.stageCount || DUEL_STAGE_COUNT;
   const currentRoundMatches = duel.matches.filter((m) => m.round === duel.currentRound);
@@ -1297,19 +1463,20 @@ function buildPublicDuelState(state, onlineSet = new Set()) {
     startedAt: duel.startedAt || null,
     finishedAt: duel.finishedAt || null,
     config: {
-      fixedMapName: duel.config.fixedMapName || DUEL_PRESET_MAPS[0],
       ruleNote: duel.config.ruleNote || DUEL_PRESET_RULES[0],
       totalRounds: Number(duel.config.totalRounds) || 3,
       autoRounds: Boolean(duel.config.autoRounds),
       seedingMode: duel.config.seedingMode === 'random' ? 'random' : 'elo',
       allowPlayerReport: Boolean(duel.config.allowPlayerReport),
-      stageCount
+      stageCount,
+      startRating: clampElo(duel.config?.startRating, DUEL_START_RATING)
     },
     currentRound: duel.currentRound || 0,
     currentRoundDone,
     canNextRound,
     lastActivityAt: duel.lastActivityAt || 0,
     stages,
+    swissPools,
     participants: duel.participants.map((p) => ({
       ...p,
       online: Boolean(p.ownerUserId && onlineSet.has(p.ownerUserId))
@@ -1328,6 +1495,11 @@ function buildPublicDuelState(state, onlineSet = new Set()) {
       forfeit: Boolean(m.forfeit),
       forfeitReason: m.forfeitReason || '',
       pendingReport: m.pendingReport ? { ...m.pendingReport } : null,
+      p1RecordBefore: m.p1RecordBefore ? { ...m.p1RecordBefore } : null,
+      p2RecordBefore: m.p2RecordBefore ? { ...m.p2RecordBefore } : null,
+      poolKey: m.poolKey || '0-0',
+      crossPool: Boolean(m.crossPool),
+      poolTone: m.poolTone || 'neutral',
       p1RatingBefore: m.p1RatingBefore,
       p2RatingBefore: m.p2RatingBefore,
       ratingDelta: m.ratingDelta || 0,
@@ -1352,7 +1524,7 @@ module.exports = {
   MAX_PLAYERS_1V1,
   DUEL_STAGE_COUNT,
   DUEL_MAX_ROUNDS,
-  DUEL_PRESET_MAPS,
+  DUEL_START_RATING,
   DUEL_PRESET_RULES,
   getRecommendedSwissRounds,
   createEmptyDuel,

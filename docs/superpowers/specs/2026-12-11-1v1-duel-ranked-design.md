@@ -92,3 +92,11 @@
   * 后端单元测试 `tests/duelEngine.test.js`：弹性 2~16 人、切制约束、瑞士轮防重赛配对、三舞台零冲突顺位调度、分差倍率与爆冷排位分重算、自助报分/异议、改分/撤销重算、中途退赛自动判负、舞台押注校验与荣誉计算；
   * 集成测试 `tests/server.integration.test.js`：HTTP 建房切 `1V1`、多玩家+观战进房、开赛、自助报分确认、押注、推进多轮、封盘总览及管理员 `/api/admin/rooms` 接口字段核验；
   * 严格 CSP 零内联脚本与样式检验及 `npm run build` / `npm test` 全绿通过。
+
+---
+
+## 6. v2.5.0 规则与可视化池子图修订
+* **移除固定地图配置**：删除 `duel.config.fixedMapName` 与前端地图输入/导出项（保留旧 Payload 忽略兼容）。
+* **单局规则切换为 `MR35 (先拿35分)`**：`DUEL_PRESET_RULES` 更新为以 `MR35 (先拿35分)` 为首选并调整三舞台输入框占位符至 `35`。
+* **统一 `1000` 起始排位分 + 5E ELO 种子排序**：`DUEL_START_RATING = 1000` 作为全员同起跑线起始单挑分；开赛时锁定 5E ELO 至 `seedElo` 与 `seedRank`（1..N）专用于首轮折半交叉与并列破局；「爆冷之王」新增无实时分差时回退按 5E 种子分差逆袭的判定规则。
+* **可视化可交互瑞士轮战绩池图**：引擎 `recomputeDuelMetrics` 构建每轮战绩分池（含 `poolKey`、`crossPool`、`poolTone` 及 `swissPools: { rounds, currentBuckets }`），前端由 `DuelSwissPoolDiagram.tsx` 在三舞台实时界面与赛果总览页渲染交互式分池、跨轮晋级轨迹追踪与舞台一键定位。

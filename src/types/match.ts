@@ -194,15 +194,21 @@ export interface VetoState {
 
 export type DuelSeedingMode = 'elo' | 'random';
 export type DuelMatchStatus = 'queued' | 'live' | 'pending_confirm' | 'completed' | 'bye';
+export type DuelPoolTone = 'high' | 'neutral' | 'low' | 'mixed';
+
+export interface DuelRecordSnapshot {
+  wins: number;
+  losses: number;
+}
 
 export interface DuelConfig {
-  fixedMapName: string;
   ruleNote: string;
   totalRounds: number;
   autoRounds: boolean;
   seedingMode: DuelSeedingMode;
   allowPlayerReport: boolean;
   stageCount: number;
+  startRating: number;
 }
 
 export interface DuelParticipant {
@@ -212,6 +218,8 @@ export interface DuelParticipant {
   name: string;
   color: string;
   avatarUrl: string;
+  seedElo: number;
+  seedRank: number;
   startRating: number;
   withdrawn: boolean;
   withdrawnRound: number | null;
@@ -248,6 +256,11 @@ export interface DuelMatch {
   forfeit: boolean;
   forfeitReason: string;
   pendingReport: DuelPendingReport | null;
+  p1RecordBefore: DuelRecordSnapshot | null;
+  p2RecordBefore: DuelRecordSnapshot | null;
+  poolKey: string;
+  crossPool: boolean;
+  poolTone: DuelPoolTone;
   p1RatingBefore: number | null;
   p2RatingBefore: number | null;
   ratingDelta: number;
@@ -266,6 +279,8 @@ export interface DuelStanding {
   avatarUrl: string;
   ownerUserId: string | null;
   online: boolean;
+  seedElo: number;
+  seedRank: number;
   startRating: number;
   rating: number;
   ratingDelta: number;
@@ -310,6 +325,32 @@ export interface DuelStageSlot {
   matchId: string | null;
 }
 
+export interface DuelSwissBucket {
+  key: string;
+  label: string;
+  tone: DuelPoolTone;
+  crossPool: boolean;
+  matchIds: string[];
+}
+
+export interface DuelSwissRoundPool {
+  round: number;
+  buckets: DuelSwissBucket[];
+}
+
+export interface DuelCurrentPoolBucket {
+  key: string;
+  wins: number;
+  losses: number;
+  tone: DuelPoolTone;
+  playerIds: string[];
+}
+
+export interface DuelSwissPools {
+  rounds: DuelSwissRoundPool[];
+  currentBuckets: DuelCurrentPoolBucket[];
+}
+
 export interface DuelState {
   started: boolean;
   completed: boolean;
@@ -321,6 +362,7 @@ export interface DuelState {
   canNextRound: boolean;
   lastActivityAt: number;
   stages: DuelStageSlot[];
+  swissPools: DuelSwissPools;
   participants: DuelParticipant[];
   matches: DuelMatch[];
   standings: DuelStanding[];

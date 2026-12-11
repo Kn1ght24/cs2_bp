@@ -267,18 +267,18 @@ def run_e2e(base_url: str, out_dir: Path):
             spec_page.get_by_role("button", name="去观战", exact=True).click()
             spec_page.locator("text=1 / 6").first.wait_for(state="visible", timeout=8000)
 
-            # Host 切换至 1V1 单挑
+            # Host 切换至 1V1 单挑，确认已移除固定地图并默认采用 MR35 规则与 1000 起步
             host_page.get_by_role("button", name="1V1 单挑", exact=True).click()
-            host_page.locator("text=FIXED ARENA // 固定地图免 BP").wait_for(state="visible", timeout=8000)
+            host_page.locator("text=SOLO ARENA // MR35 三舞台免 BP").wait_for(state="visible", timeout=8000)
+            assert host_page.locator("#duel-fixed-map").count() == 0, "已移除固定地图选择"
 
             # 验证顶栏精简为 4 步（无 5EPL 选人 / 地图 BP）
             nav_text = host_page.locator("header nav").inner_text()
             assert "5EPL 选人" not in nav_text and "地图 BP" not in nav_text, f"1V1 顶栏不应含 5v5 步骤: {nav_text}"
             assert "单挑大厅" in nav_text and "三舞台排位" in nav_text
 
-            # 配置固定地图 aim_redline 与规则
-            host_page.get_by_role("button", name="aim_redline", exact=True).click()
-            expect(host_page.locator("#duel-fixed-map")).to_have_value("aim_redline", timeout=8000)
+            # 校验默认单局规则为 MR35 (先拿35分)
+            expect(host_page.locator("#duel-rule-note")).to_have_value("MR35 (先拿35分)", timeout=8000)
 
             # 补至 8 人，再批量导入 12 人名单（故意给 RivalBeta 写假 ELO 1500，验证防篡改保留 2280）
             host_page.get_by_role("button", name="补至 8 人").click()
@@ -343,12 +343,16 @@ def run_e2e(base_url: str, out_dir: Path):
                         return key, pg
                 return None, None
 
+            # 验证 1v1 页面展示统一 1000 起始分与 5E 种子标识
+            host_page.locator("text=起始排位分 1000（5E ELO 作种子排序）").wait_for(state="visible", timeout=5000)
+            host_page.get_by_test_id("swiss-pool-diagram").locator("text=0-0 池").first.wait_for(state="visible", timeout=5000)
+
             active_key, active_pg = find_active_non_host()
             auto_promoted_verified = False
             for _ in range(3):
                 if active_pg is not None:
                     break
-                submit_stage_score_as_host(host_page, 1, 9, 4)
+                submit_stage_score_as_host(host_page, 1, 35, 22)
                 host_page.wait_for_timeout(500)
                 auto_promoted_verified = True
                 active_key, active_pg = find_active_non_host()
@@ -388,10 +392,10 @@ def run_e2e(base_url: str, out_dir: Path):
             # 确认台上本人不能给自己押注
             assert "本场参赛选手本人不可押注自己所在舞台" in my_card.inner_text()
 
-            # 台上真实选手填写 9:6 并检查分差倍率实时预览
+            # 台上真实选手填写 35:29 并检查分差倍率实时预览
             score_inputs = my_card.locator('input[type="number"]')
-            score_inputs.nth(0).fill("9")
-            score_inputs.nth(1).fill("6")
+            score_inputs.nth(0).fill("35")
+            score_inputs.nth(1).fill("29")
             my_card.locator("text=分差倍率 ×").wait_for(state="visible", timeout=5000)
             my_card.get_by_role("button", name="提交比分").click()
 
@@ -404,9 +408,9 @@ def run_e2e(base_url: str, out_dir: Path):
             my_card.get_by_role("button", name="撤回重填").click()
             host_card.locator("text=上报比分：").wait_for(state="hidden", timeout=8000)
 
-            # 再次提交 9:4 并由另一端/房主批准完成（若另一端是另一个真实玩家则优先用对手点「同意确认」，否则用房主点「批准生效」）
-            score_inputs.nth(0).fill("9")
-            score_inputs.nth(1).fill("4")
+            # 再次提交 MR35 比分 35:21 并由另一端/房主批准完成
+            score_inputs.nth(0).fill("35")
+            score_inputs.nth(1).fill("21")
             my_card.get_by_role("button", name="提交比分").click()
             host_card.locator("text=上报比分：").wait_for(state="visible", timeout=8000)
 
@@ -441,7 +445,7 @@ def run_e2e(base_url: str, out_dir: Path):
                         acted = True
                         break
                     if card.get_by_role("button", name="确认赛果").count() > 0:
-                        submit_stage_score_as_host(host_page, st, 9, 1 if not auto_promoted_verified else 7)
+                        submit_stage_score_as_host(host_page, st, 35, 10 if not auto_promoted_verified else 31)
                         auto_promoted_verified = True
                         acted = True
                         break
@@ -467,14 +471,27 @@ def run_e2e(base_url: str, out_dir: Path):
             assert len(standings_deltas) == 12, f"排位榜应包含 12 名选手: {standings_deltas}"
             assert sum(standings_deltas) == 0, f"全员单挑排位分净变动之和须严格零和(0)，实测: {standings_deltas}"
 
-            # 推进至第 2 轮并快速打完 2 场后封盘结榜
+            # 推进至第 2 轮：校验瑞士轮战绩池图同时出现 1-0 池与 0-1 池，再打完 2 场并测试交互式轨迹追踪与详情展开
             host_page.get_by_role("button", name=re.compile(r"^生成第 2 轮对阵")).click()
             host_page.locator("text=第 2 / 4 轮").first.wait_for(state="visible", timeout=8000)
 
-            submit_stage_score_as_host(host_page, 1, 9, 8)
+            pool_diag = host_page.get_by_test_id("swiss-pool-diagram")
+            pool_diag.locator("text=1-0 池").first.wait_for(state="visible", timeout=5000)
+            pool_diag.locator("text=0-1 池").first.wait_for(state="visible", timeout=5000)
+
+            submit_stage_score_as_host(host_page, 1, 35, 34)
             host_page.wait_for_timeout(300)
-            submit_stage_score_as_host(host_page, 2, 9, 2)
+            submit_stage_score_as_host(host_page, 2, 35, 14)
             host_page.wait_for_timeout(300)
+
+            # 交互测试瑞士轮池子图：点击追踪 Ace_Sniper -> 校验路线时间轴 -> 点击展开详情 -> 切轮次筛选再恢复
+            pool_diag.get_by_role("button", name=re.compile(r"^Ace_Sniper")).first.click()
+            host_page.get_by_test_id("swiss-tracked-timeline").wait_for(state="visible", timeout=5000)
+            assert "晋级路线时间轴" in host_page.get_by_test_id("swiss-tracked-timeline").inner_text()
+            pool_diag.get_by_role("button", name="详情").first.click()
+            pool_diag.locator("text=战绩池：").first.wait_for(state="visible", timeout=5000)
+            pool_diag.get_by_role("button", name="第 1 轮", exact=True).click()
+            pool_diag.get_by_role("button", name="全部轮次", exact=True).click()
 
             # 封盘结榜 -> 进入 summary
             host_page.get_by_role("button", name="结束排位并结榜").click()
@@ -482,7 +499,8 @@ def run_e2e(base_url: str, out_dir: Path):
             for pg in (host_page, pb_page, spec_page):
                 pg.locator("text=CHAMPION // 本场单挑王").wait_for(state="visible", timeout=10000)
 
-            # 校验趣味荣誉卡片、预言帝榜与纯文本预览
+            # 校验赛后总览也渲染交互式瑞士轮池子图，并校验趣味荣誉卡片、预言帝榜与纯文本预览
+            host_page.get_by_test_id("swiss-pool-diagram").locator("text=1-0 池").first.wait_for(state="visible", timeout=5000)
             summary_body = host_page.inner_text("main")
             assert "undefined" not in summary_body, "赛果总览页出现 undefined 字样"
             assert "单挑王" in summary_body
@@ -497,7 +515,11 @@ def run_e2e(base_url: str, out_dir: Path):
             exported = json.loads(dl_path.read_text(encoding="utf-8"))
             assert exported["seriesFormat"] == "1V1"
             assert exported["completed"] is True
+            assert exported["config"]["startRating"] == 1000
+            assert "fixedMapName" not in exported["config"]
             assert len(exported["standings"]) == 12
+            assert exported["standings"][0]["startRating"] == 1000
+            assert len(exported["swissPools"]["rounds"]) == 2
             assert len(exported["awards"]) >= 2
             assert len(exported["pickemLeaderboard"]) >= 1
 

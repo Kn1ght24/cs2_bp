@@ -80,8 +80,7 @@ test('三舞台并行自动调度与无冲突顺位补入（8 人 4 场首轮：
   const state = createDuelRoomWithPlayers(8);
   assert.equal(
     applyAction(state, 'u_host', 'duel:updateConfig', {
-      fixedMapName: 'aim_redline',
-      ruleNote: 'MR8 (先拿9分)',
+      ruleNote: 'MR35 (先拿35分)',
       totalRounds: 3
     }).ok,
     true
@@ -93,9 +92,21 @@ test('三舞台并行自动调度与无冲突顺位补入（8 人 4 场首轮：
   assert.equal(state.duel.started, true);
 
   let pub = getPublicState(state, ['u_host']);
-  assert.equal(pub.duel.config.fixedMapName, 'aim_redline');
+  assert.equal(pub.duel.config.fixedMapName, undefined);
+  assert.equal(pub.duel.config.ruleNote, 'MR35 (先拿35分)');
+  assert.equal(pub.duel.config.startRating, 1000);
   assert.equal(pub.duel.currentRound, 1);
   assert.equal(pub.duel.matches.length, 4);
+
+  // 所有选手起始单挑排位分均统一为 1000，且各自保留 5E ELO 种子序
+  assert.equal(pub.duel.standings.every((st) => st.startRating === 1000 && st.rating === 1000), true);
+  assert.equal(pub.duel.participants.find((p) => p.ownerUserId === 'u_host').seedElo, 2200);
+  assert.equal(pub.duel.participants.find((p) => p.ownerUserId === 'u_host').seedRank, 1);
+
+  // 校验首轮瑞士轮战绩池（全部在 0-0 池）
+  assert.equal(pub.duel.swissPools.rounds.length, 1);
+  assert.equal(pub.duel.swissPools.rounds[0].buckets[0].key, '0-0');
+  assert.equal(pub.duel.swissPools.rounds[0].buckets[0].matchIds.length, 4);
 
   // 3 座舞台应全部处于 live，第 4 场在 queued，且所有 live 选手互不重叠
   const liveMatches = pub.duel.matches.filter((m) => m.status === 'live');
@@ -120,13 +131,13 @@ test('三舞台并行自动调度与无冲突顺位补入（8 人 4 场首轮：
   const seatLocked = applyAction(state, 'u_2', 'seat:switch', { target: 'spectator' });
   assert.equal(seatLocked.ok, false);
 
-  // 舞台 2 完赛后，第 4 场候场对局应自动顶入 STAGE 2
+  // 舞台 2 完赛后（MR35 比分 35:18），第 4 场候场对局应自动顶入 STAGE 2
   const stage2Match = liveMatches.find((m) => m.stage === 2);
   assert.ok(stage2Match);
   const submitRes = applyAction(state, 'u_host', 'duel:submitScore', {
     matchId: stage2Match.id,
-    score1: 9,
-    score2: 4
+    score1: 35,
+    score2: 18
   });
   assert.equal(submitRes.ok, true);
 
@@ -136,8 +147,8 @@ test('三舞台并行自动调度与无冲突顺位补入（8 人 4 场首轮：
   assert.equal(promoted.stage, 2);
 });
 
-test('分差挂钩动态单挑排位分计算：碾压分差加更多、低分爆冷加更多、零和守恒与全量重算', () => {
-  // 构建 4 名选手（折半种子首轮配对：p_1(2250) vs p_3(2050), p_2(2200) vs p_4(1900)）
+test('统一 1000 起步 + 5E 种子排序、MR35 分差倍率、瑞士轮分池与爆冷零和重算', () => {
+  // 构建 4 名选手（按 5E ELO 降序折半种子首轮配对：p_1(2250) vs p_3(2050), p_2(2200) vs p_4(1900)）
   const state = createDuelRoomWithPlayers(4, [2250, 2200, 2050, 1900]);
   assert.equal(
     applyAction(state, 'u_host', 'duel:updateConfig', { seedingMode: 'elo', totalRounds: 3 }).ok,
@@ -148,56 +159,87 @@ test('分差挂钩动态单挑排位分计算：碾压分差加更多、低分�
   const r1Matches = state.duel.matches.filter((m) => m.round === 1);
   assert.equal(r1Matches.length, 2);
 
-  const mA = r1Matches[0]; // p_1(2400) vs p_3(2000)
-  const mB = r1Matches[1]; // p_2(2300) vs p_4(1900)
+  const mA = r1Matches[0]; // seed #1 (2250) vs seed #3 (2050)
+  const mB = r1Matches[1]; // seed #2 (2200) vs seed #4 (1900)
 
-  // 场景 1：p_1 险胜 9:8（高分赢低分 + 分差小，加分最少，下限保底 >= 4）
+  // 场景 1：MR35 险胜 35:34（分差小，倍率低）
   assert.equal(
     applyAction(state, 'u_host', 'duel:submitScore', {
       matchId: mA.id,
-      score1: 9,
-      score2: 8
+      score1: 35,
+      score2: 34
     }).ok,
     true
   );
   const closeDelta = state.duel.matches.find((m) => m.id === mA.id).ratingDelta;
 
-  // 改判成 9:1 大比分碾压后，同一场对阵的排位分变动应严格更大
+  // 改判成 35:10 大比分碾压后，同一场对阵的排位分变动应严格更大
   assert.equal(
     applyAction(state, 'u_host', 'duel:editResult', {
       matchId: mA.id,
-      score1: 9,
-      score2: 1
+      score1: 35,
+      score2: 10
     }).ok,
     true
   );
   const stompDelta = state.duel.matches.find((m) => m.id === mA.id).ratingDelta;
   assert.ok(
     stompDelta > closeDelta,
-    `期望碾压加分(${stompDelta}) > 险胜加分(${closeDelta})`
+    `期望 MR35 碾压加分(${stompDelta}) > 险胜加分(${closeDelta})`
   );
 
-  // 场景 2：mB 中低分 (1900) 爆冷以 9:6 击败高分 (2300)，应产生显著爆冷加分并拿到「爆冷之王」
+  // 场景 2：mB 中低 5E 种子 (1900) 以 35:25 爆冷击败高 5E 种子 (2200)，验证回退 5E 种子「爆冷之王」
   assert.equal(
     applyAction(state, 'u_host', 'duel:submitScore', {
       matchId: mB.id,
-      score1: 6,
-      score2: 9
+      score1: 25,
+      score2: 35
     }).ok,
     true
   );
-  const pub = getPublicState(state);
-  const mBPublic = pub.duel.matches.find((m) => m.id === mB.id);
-  assert.ok(mBPublic.ratingDelta > stompDelta, '低分爆冷高分应比高分碾压低分加分更多');
+  let pub = getPublicState(state);
+  const upsetSeedAward = pub.duel.awards.find((a) => a.id === 'upsetKing');
+  assert.ok(upsetSeedAward);
+  assert.equal(upsetSeedAward.playerId, mB.p2Id);
+  assert.match(upsetSeedAward.metric, /5E 种子/);
 
-  // 零和守恒检查：所有选手净变动之和应为 0
-  const sumDelta = pub.duel.standings.reduce((acc, st) => acc + st.ratingDelta, 0);
-  assert.equal(sumDelta, 0);
+  // 零和守恒检查：全员起始 1000，所有选手净变动之和应为 0
+  assert.equal(pub.duel.standings.reduce((acc, st) => acc + st.ratingDelta, 0), 0);
 
-  // 爆冷之王应授予爆冷高分的 p_4
-  const upsetAward = pub.duel.awards.find((a) => a.id === 'upsetKing');
-  assert.ok(upsetAward);
-  assert.equal(upsetAward.playerId, mB.p2Id);
+  // 推进第 2 轮：应分成 1-0 池与 0-1 池两个战绩池
+  assert.equal(applyAction(state, 'u_host', 'duel:nextRound').ok, true);
+  pub = getPublicState(state);
+  assert.equal(pub.duel.swissPools.rounds.length, 2);
+  const r2Buckets = pub.duel.swissPools.rounds[1].buckets;
+  assert.deepEqual(
+    r2Buckets.map((b) => b.key),
+    ['1-0', '0-1']
+  );
+  assert.deepEqual(
+    pub.duel.swissPools.currentBuckets.map((b) => b.key),
+    ['1-0', '0-1']
+  );
+
+  // 在第 2 轮 1-0 池中，若当前实时排位分较低者以 35:12 击败较高者，触发实时排位分「爆冷之王」
+  const r2HighPoolMatch = pub.duel.matches.find((m) => m.round === 2 && m.poolKey === '1-0');
+  assert.ok(r2HighPoolMatch);
+  const stP1 = pub.duel.standings.find((s) => s.playerId === r2HighPoolMatch.p1Id);
+  const stP2 = pub.duel.standings.find((s) => s.playerId === r2HighPoolMatch.p2Id);
+  const lowerWinsFirst = stP1.rating <= stP2.rating;
+  assert.equal(
+    applyAction(state, 'u_host', 'duel:submitScore', {
+      matchId: r2HighPoolMatch.id,
+      score1: lowerWinsFirst ? 35 : 12,
+      score2: lowerWinsFirst ? 12 : 35
+    }).ok,
+    true
+  );
+
+  const pub2 = getPublicState(state);
+  assert.equal(pub2.duel.standings.reduce((acc, st) => acc + st.ratingDelta, 0), 0);
+  const finalUpsetAward = pub2.duel.awards.find((a) => a.id === 'upsetKing');
+  assert.ok(finalUpsetAward);
+  assert.equal(finalUpsetAward.playerId, lowerWinsFirst ? stP1.playerId : stP2.playerId);
 });
 
 test('自助报分确认/异议退回、奇数瑞士轮不重赛不重复轮空、退赛与舞台押注全流程验证', () => {

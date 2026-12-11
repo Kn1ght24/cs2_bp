@@ -339,7 +339,7 @@ export function buildDuelReportText(s: PublicRoomState): string {
     const diffSign = st.roundDiff > 0 ? `+${st.roundDiff}` : `${st.roundDiff}`;
     const rateSign = st.ratingDelta > 0 ? `+${st.ratingDelta}` : `${st.ratingDelta}`;
     const withdrawnTag = st.withdrawn ? ' [已退赛]' : '';
-    return `#${st.rank} ${st.name}${withdrawnTag} | ${st.wins}胜${st.losses}负 | 净胜 ${diffSign} | 对手分 ${st.buchholz} | 排位分 ${st.startRating} -> ${st.rating} (${rateSign})`;
+    return `#${st.rank} ${st.name}${withdrawnTag} [种子#${st.seedRank} · 5E ${st.seedElo}] | ${st.wins}胜${st.losses}负 | 净胜 ${diffSign} | 对手分 ${st.buchholz} | 排位分 ${st.startRating} -> ${st.rating} (${rateSign})`;
   });
 
   const awardLines = duel.awards.map(
@@ -356,22 +356,23 @@ export function buildDuelReportText(s: PublicRoomState): string {
     for (const m of roundMatches) {
       const p1 = nameById.get(m.p1Id) || m.p1Id;
       const p2 = m.p2Id ? nameById.get(m.p2Id) || m.p2Id : '';
+      const poolTag = `[${m.poolKey || '0-0'}池]`;
       if (m.status === 'bye') {
-        matchLines.push(`  BYE: ${p1} 轮空 (+1胜 · +0分)`);
+        matchLines.push(`  ${poolTag} BYE: ${p1} 轮空 (+1胜 · +0分)`);
       } else if (m.status === 'completed') {
         const winnerName = m.winnerId ? nameById.get(m.winnerId) || m.winnerId : '';
         if (m.forfeit) {
           matchLines.push(
-            `  ${p1} vs ${p2} -> ${winnerName} 弃权胜 [FF · ±${m.ratingDelta}分]`
+            `  ${poolTag} ${p1} vs ${p2} -> ${winnerName} 弃权胜 [FF · ±${m.ratingDelta}分]`
           );
         } else {
           matchLines.push(
-            `  ${p1} ${m.score1}:${m.score2} ${p2} -> ${winnerName} 胜 [分差x${m.marginMultiplier ?? 1} · ±${m.ratingDelta}分]`
+            `  ${poolTag} ${p1} ${m.score1}:${m.score2} ${p2} -> ${winnerName} 胜 [分差x${m.marginMultiplier ?? 1} · ±${m.ratingDelta}分]`
           );
         }
       } else {
         matchLines.push(
-          `  ${p1} vs ${p2} -> ${
+          `  ${poolTag} ${p1} vs ${p2} -> ${
             m.status === 'live' || m.status === 'pending_confirm'
               ? `STAGE ${m.stage ?? '-'} 进行中`
               : '候场待战'
@@ -388,14 +389,14 @@ export function buildDuelReportText(s: PublicRoomState): string {
 
   return [
     `【${s.room.title} · 1v1 单挑排位战报】 ROOM #${s.roomId}`,
-    `固定地图: ${duel.config.fixedMapName} | 单局规则: ${duel.config.ruleNote}`,
+    `单局规则: ${duel.config.ruleNote} | 统一起始排位分: ${duel.config.startRating}`,
     `进度: 第 ${duel.currentRound}/${duel.config.totalRounds} 轮 · ${duel.completed ? '已封盘结榜' : '进行中'}`,
     '━━━━━━━━━━━━━━━━━━━━',
     '【实时 / 最终排位榜】',
     ...standingLines,
     ...(awardLines.length ? ['━━━━━━━━━━━━━━━━━━━━', '【趣味荣誉榜】', ...awardLines] : []),
     '━━━━━━━━━━━━━━━━━━━━',
-    '【各轮对局与排位分变动】',
+    '【各轮战绩池与排位分变动】',
     ...matchLines,
     ...(pickemLines.length ? ['━━━━━━━━━━━━━━━━━━━━', '【舞台押注预言帝】', ...pickemLines] : []),
     '━━━━━━━━━━━━━━━━━━━━',
@@ -421,6 +422,8 @@ export function buildDuelExportJson(s: PublicRoomState): string {
       rank: st.rank,
       playerId: st.playerId,
       name: st.name,
+      seedRank: st.seedRank,
+      seedElo: st.seedElo,
       wins: st.wins,
       losses: st.losses,
       byes: st.byes,
@@ -435,9 +438,12 @@ export function buildDuelExportJson(s: PublicRoomState): string {
       withdrawn: st.withdrawn
     })),
     awards: duel.awards,
+    swissPools: duel.swissPools,
     matches: duel.matches.map((m) => ({
       id: m.id,
       round: m.round,
+      poolKey: m.poolKey,
+      crossPool: m.crossPool,
       stage: m.stage,
       status: m.status,
       p1: nameById.get(m.p1Id) || m.p1Id,

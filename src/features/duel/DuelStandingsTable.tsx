@@ -45,7 +45,7 @@ export function DuelStandingsTable({
               <th className="px-2.5 py-2.5 text-center" title="所有已交手对手的胜场之和">
                 对手分
               </th>
-              <th className="px-3 py-2.5 text-right">单挑排位分</th>
+              <th className="px-3 py-2.5 text-right">单挑排位分 (起始1000)</th>
               {isHost && !completed ? <th className="px-3 py-2.5 text-right">管理</th> : null}
             </tr>
           </thead>
@@ -113,7 +113,7 @@ export function DuelStandingsTable({
                           ) : null}
                         </div>
                         <div className="font-mono-num text-[10px] text-slate-500">
-                          起始 {st.startRating}
+                          种子 #{st.seedRank} · 5E {st.seedElo} · 起 {st.startRating}
                         </div>
                       </div>
                     </div>

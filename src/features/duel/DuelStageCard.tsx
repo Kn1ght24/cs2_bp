@@ -4,7 +4,6 @@ import {
   CheckCircle,
   Fire,
   Flag,
-  MapPin,
   Play,
   ShieldWarning,
   Sparkle,
@@ -14,7 +13,7 @@ import {
 } from '@phosphor-icons/react';
 import { Avatar } from '../../components/common/Avatar';
 import { StatusDot } from '../../components/common/StatusDot';
-import { estimateDuelRatingDelta } from '../../constants/game';
+import { DUEL_START_RATING, estimateDuelRatingDelta } from '../../constants/game';
 import { useMatchStore } from '../../store/useMatchStore';
 import type { DuelMatch, DuelParticipant, DuelStanding, PublicRoomState } from '../../types/match';
 
@@ -29,6 +28,7 @@ interface DuelStageCardProps {
   myPlayerId: string | null;
   userId: string | null;
   isHost: boolean;
+  highlighted?: boolean;
 }
 
 export function DuelStageCard({
@@ -41,7 +41,8 @@ export function DuelStageCard({
   participantById,
   myPlayerId,
   userId,
-  isHost
+  isHost,
+  highlighted = false
 }: DuelStageCardProps) {
   const sendAction = useMatchStore((s) => s.sendAction);
   const pushToast = useMatchStore((s) => s.pushToast);
@@ -74,7 +75,10 @@ export function DuelStageCard({
     );
 
     return (
-      <div className="esports-panel rounded-2xl border border-dashed border-white/12 flex flex-col justify-between min-h-[290px] overflow-hidden">
+      <div
+        id={`duel-stage-${stageNum}`}
+        className="esports-panel rounded-2xl border border-dashed border-white/12 flex flex-col justify-between min-h-[290px] overflow-hidden"
+      >
         <div className="flex items-center justify-between border-b border-white/8 bg-[#141720] px-4 py-3">
           <div className="flex items-center gap-2">
             <span className="font-mono-num rounded bg-white/8 px-2 py-0.5 text-[11px] font-bold text-slate-400">
@@ -83,7 +87,7 @@ export function DuelStageCard({
             <span className="font-display text-xs font-bold text-slate-400">舞台空闲待命</span>
           </div>
           <span className="font-mono-num text-[11px] text-slate-500">
-            {duel.config.fixedMapName}
+            {duel.config.ruleNote}
           </span>
         </div>
 
@@ -138,8 +142,8 @@ export function DuelStageCard({
   const p2 = match.p2Id ? participantById.get(match.p2Id) : null;
   const s1 = standingById.get(match.p1Id);
   const s2 = match.p2Id ? standingById.get(match.p2Id) : null;
-  const r1 = s1?.rating ?? p1?.startRating ?? 2000;
-  const r2 = s2?.rating ?? p2?.startRating ?? 2000;
+  const r1 = s1?.rating ?? p1?.startRating ?? duel.config.startRating ?? DUEL_START_RATING;
+  const r2 = s2?.rating ?? p2?.startRating ?? duel.config.startRating ?? DUEL_START_RATING;
 
   const amIPlayingHere = Boolean(myPlayerId && (myPlayerId === match.p1Id || myPlayerId === match.p2Id));
   const canSelfReport = Boolean(
@@ -190,8 +194,11 @@ export function DuelStageCard({
 
   return (
     <div
-      className={`esports-panel rounded-2xl overflow-hidden flex flex-col justify-between border ${
-        amIPlayingHere
+      id={`duel-stage-${stageNum}`}
+      className={`esports-panel rounded-2xl overflow-hidden flex flex-col justify-between border transition ${
+        highlighted
+          ? 'border-emerald-400 shadow-[0_0_28px_rgba(16,185,129,0.28)]'
+          : amIPlayingHere
           ? 'border-[#ff5500]/75 shadow-[0_0_24px_rgba(255,85,0,0.16)]'
           : isPendingConfirm
           ? 'border-amber-400/55'
@@ -213,6 +220,9 @@ export function DuelStageCard({
           <span className="font-mono-num text-[11px] font-semibold text-slate-400">
             R{match.round}
           </span>
+          <span className="font-mono-num rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-300">
+            {match.poolKey || '0-0'} 池
+          </span>
           {amIPlayingHere ? (
             <span className="font-mono-num inline-flex items-center gap-1 rounded bg-[#ff5500]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#ff884d]">
               <Fire size={10} weight="fill" />
@@ -222,9 +232,8 @@ export function DuelStageCard({
         </div>
 
         <div className="flex items-center gap-1.5">
-          <span className="font-mono-num inline-flex items-center gap-1 rounded border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-            <MapPin size={10} weight="fill" />
-            {duel.config.fixedMapName}
+          <span className="font-mono-num rounded border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+            {duel.config.ruleNote}
           </span>
           {isHost ? (
             <button
@@ -243,7 +252,7 @@ export function DuelStageCard({
       <div className="p-4 space-y-3.5">
         <div className="grid grid-cols-11 items-center gap-2">
           {/* P1 */}
-          <div className="col-span-5 rounded-xl border border-sky-400/25 bg-sky-500/[0.05] p-2.5 text-center space-y-1.5">
+          <div className="col-span-5 rounded-xl border border-sky-400/25 bg-sky-500/[0.05] p-2.5 text-center space-y-1">
             <div className="flex items-center justify-center gap-1.5">
               <StatusDot status={p1?.online ? 'online' : 'offline'} />
               <Avatar name={p1?.name || '?'} color={p1?.color} avatarUrl={p1?.avatarUrl} size="md" />
@@ -257,6 +266,11 @@ export function DuelStageCard({
                 ({s1?.wins ?? 0}W-{s1?.losses ?? 0}L)
               </span>
             </div>
+            {p1 ? (
+              <div className="font-mono-num text-[10px] text-slate-400">
+                种子 #{p1.seedRank} · 5E {p1.seedElo}
+              </div>
+            ) : null}
           </div>
 
           {/* VS */}
@@ -265,7 +279,7 @@ export function DuelStageCard({
           </div>
 
           {/* P2 */}
-          <div className="col-span-5 rounded-xl border border-amber-400/25 bg-amber-500/[0.05] p-2.5 text-center space-y-1.5">
+          <div className="col-span-5 rounded-xl border border-amber-400/25 bg-amber-500/[0.05] p-2.5 text-center space-y-1">
             <div className="flex items-center justify-center gap-1.5">
               <StatusDot status={p2?.online ? 'online' : 'offline'} />
               <Avatar name={p2?.name || '?'} color={p2?.color} avatarUrl={p2?.avatarUrl} size="md" />
@@ -279,6 +293,11 @@ export function DuelStageCard({
                 ({s2?.wins ?? 0}W-{s2?.losses ?? 0}L)
               </span>
             </div>
+            {p2 ? (
+              <div className="font-mono-num text-[10px] text-slate-400">
+                种子 #{p2.seedRank} · 5E {p2.seedElo}
+              </div>
+            ) : null}
           </div>
         </div>
 
@@ -339,7 +358,7 @@ export function DuelStageCard({
                 value={score1Draft}
                 onChange={(e) => setScore1Draft(e.target.value)}
                 aria-label={`${p1?.name || 'P1'} 比分`}
-                placeholder="0"
+                placeholder="35"
                 className="font-mono-num w-16 rounded-lg border border-sky-400/35 bg-[#141720] px-2 py-1.5 text-center text-sm font-bold text-white outline-none focus:border-sky-400"
               />
               <span className="font-mono-num text-sm font-bold text-slate-500">:</span>
@@ -350,7 +369,7 @@ export function DuelStageCard({
                 value={score2Draft}
                 onChange={(e) => setScore2Draft(e.target.value)}
                 aria-label={`${p2?.name || 'P2'} 比分`}
-                placeholder="0"
+                placeholder="35"
                 className="font-mono-num w-16 rounded-lg border border-amber-400/35 bg-[#141720] px-2 py-1.5 text-center text-sm font-bold text-white outline-none focus:border-amber-400"
               />
               <button

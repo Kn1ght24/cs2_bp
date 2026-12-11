@@ -5,7 +5,6 @@ import {
   Copy,
   DownloadSimple,
   Fire,
-  MapPin,
   Medal,
   Sparkle,
   Trophy
@@ -20,6 +19,7 @@ import { useMatchStore } from '../../store/useMatchStore';
 import type { DuelParticipant, PublicRoomState } from '../../types/match';
 import { DuelPickemCard } from './DuelPickemCard';
 import { DuelStandingsTable } from './DuelStandingsTable';
+import { DuelSwissPoolDiagram } from './DuelSwissPoolDiagram';
 
 interface DuelSummaryViewProps {
   state: PublicRoomState;
@@ -69,8 +69,7 @@ export function DuelSummaryView({ state, userId, isHost }: DuelSummaryViewProps)
               1V1 SOLO RANKED REPORT // ROOM #{state.roomId}
             </span>
             <span className="font-mono-num inline-flex items-center gap-1 rounded border border-emerald-400/35 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
-              <MapPin size={11} weight="fill" />
-              {duel.config.fixedMapName} · {duel.config.ruleNote}
+              {duel.config.ruleNote} · 统一起始 {duel.config.startRating} 分
             </span>
           </div>
           <h2 className="font-display text-xl font-bold text-white sm:text-2xl">
@@ -204,6 +203,9 @@ export function DuelSummaryView({ state, userId, isHost }: DuelSummaryViewProps)
         isHost={false}
         completed={true}
       />
+
+      {/* Interactive Swiss Pool Diagram */}
+      <DuelSwissPoolDiagram duel={duel} myPlayerId={myPlayer?.id || null} />
 
       {/* Round-by-Round Match History */}
       <div className="esports-panel rounded-2xl overflow-hidden">
