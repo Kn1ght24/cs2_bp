@@ -331,6 +331,130 @@ export function buildPostmatchExportJson(s: PublicRoomState): string {
   return JSON.stringify(payload, null, 2);
 }
 
+export function buildDuelReportText(s: PublicRoomState): string {
+  const duel = s.duel;
+  const nameById = new Map(duel.participants.map((p) => [p.playerId, p.name]));
+
+  const standingLines = duel.standings.map((st) => {
+    const diffSign = st.roundDiff > 0 ? `+${st.roundDiff}` : `${st.roundDiff}`;
+    const rateSign = st.ratingDelta > 0 ? `+${st.ratingDelta}` : `${st.ratingDelta}`;
+    const withdrawnTag = st.withdrawn ? ' [已退赛]' : '';
+    return `#${st.rank} ${st.name}${withdrawnTag} | ${st.wins}胜${st.losses}负 | 净胜 ${diffSign} | 对手分 ${st.buchholz} | 排位分 ${st.startRating} -> ${st.rating} (${rateSign})`;
+  });
+
+  const awardLines = duel.awards.map(
+    (aw) => `[${aw.title}] ${aw.playerName} (${aw.subtitle} · ${aw.metric})`
+  );
+
+  const matchLines: string[] = [];
+  const rounds = [...new Set(duel.matches.map((m) => m.round))].sort((a, b) => a - b);
+  for (const r of rounds) {
+    matchLines.push(`-- 第 ${r} 轮 --`);
+    const roundMatches = duel.matches
+      .filter((m) => m.round === r)
+      .sort((a, b) => a.orderInRound - b.orderInRound);
+    for (const m of roundMatches) {
+      const p1 = nameById.get(m.p1Id) || m.p1Id;
+      const p2 = m.p2Id ? nameById.get(m.p2Id) || m.p2Id : '';
+      if (m.status === 'bye') {
+        matchLines.push(`  BYE: ${p1} 轮空 (+1胜 · +0分)`);
+      } else if (m.status === 'completed') {
+        const winnerName = m.winnerId ? nameById.get(m.winnerId) || m.winnerId : '';
+        if (m.forfeit) {
+          matchLines.push(
+            `  ${p1} vs ${p2} -> ${winnerName} 弃权胜 [FF · ±${m.ratingDelta}分]`
+          );
+        } else {
+          matchLines.push(
+            `  ${p1} ${m.score1}:${m.score2} ${p2} -> ${winnerName} 胜 [分差x${m.marginMultiplier ?? 1} · ±${m.ratingDelta}分]`
+          );
+        }
+      } else {
+        matchLines.push(
+          `  ${p1} vs ${p2} -> ${
+            m.status === 'live' || m.status === 'pending_confirm'
+              ? `STAGE ${m.stage ?? '-'} 进行中`
+              : '候场待战'
+          }`
+        );
+      }
+    }
+  }
+
+  const pickemLines = duel.pickemLeaderboard.slice(0, 5).map(
+    (item, idx) =>
+      `${idx + 1}. ${item.voterName}: ${item.hits}/${item.settledBets} 命中 (${item.accuracyPct}%)`
+  );
+
+  return [
+    `【${s.room.title} · 1v1 单挑排位战报】 ROOM #${s.roomId}`,
+    `固定地图: ${duel.config.fixedMapName} | 单局规则: ${duel.config.ruleNote}`,
+    `进度: 第 ${duel.currentRound}/${duel.config.totalRounds} 轮 · ${duel.completed ? '已封盘结榜' : '进行中'}`,
+    '━━━━━━━━━━━━━━━━━━━━',
+    '【实时 / 最终排位榜】',
+    ...standingLines,
+    ...(awardLines.length ? ['━━━━━━━━━━━━━━━━━━━━', '【趣味荣誉榜】', ...awardLines] : []),
+    '━━━━━━━━━━━━━━━━━━━━',
+    '【各轮对局与排位分变动】',
+    ...matchLines,
+    ...(pickemLines.length ? ['━━━━━━━━━━━━━━━━━━━━', '【舞台押注预言帝】', ...pickemLines] : []),
+    '━━━━━━━━━━━━━━━━━━━━',
+    'GGWP!'
+  ].join('\n');
+}
+
+export function buildDuelExportJson(s: PublicRoomState): string {
+  const duel = s.duel;
+  const nameById = new Map(duel.participants.map((p) => [p.playerId, p.name]));
+
+  const payload = {
+    roomId: s.roomId,
+    title: s.room.title,
+    seriesFormat: '1V1',
+    exportedAt: new Date().toISOString(),
+    config: duel.config,
+    completed: duel.completed,
+    currentRound: duel.currentRound,
+    startedAt: duel.startedAt,
+    finishedAt: duel.finishedAt,
+    standings: duel.standings.map((st) => ({
+      rank: st.rank,
+      playerId: st.playerId,
+      name: st.name,
+      wins: st.wins,
+      losses: st.losses,
+      byes: st.byes,
+      roundDiff: st.roundDiff,
+      roundsFor: st.roundsFor,
+      roundsAgainst: st.roundsAgainst,
+      buchholz: st.buchholz,
+      startRating: st.startRating,
+      rating: st.rating,
+      ratingDelta: st.ratingDelta,
+      maxWinStreak: st.maxWinStreak,
+      withdrawn: st.withdrawn
+    })),
+    awards: duel.awards,
+    matches: duel.matches.map((m) => ({
+      id: m.id,
+      round: m.round,
+      stage: m.stage,
+      status: m.status,
+      p1: nameById.get(m.p1Id) || m.p1Id,
+      p2: m.p2Id ? nameById.get(m.p2Id) || m.p2Id : null,
+      score1: m.score1,
+      score2: m.score2,
+      winner: m.winnerId ? nameById.get(m.winnerId) || m.winnerId : null,
+      forfeit: m.forfeit,
+      marginMultiplier: m.marginMultiplier,
+      ratingDelta: m.ratingDelta
+    })),
+    pickemLeaderboard: duel.pickemLeaderboard
+  };
+
+  return JSON.stringify(payload, null, 2);
+}
+
 export function downloadTextFile(
   filename: string,
   content: string,

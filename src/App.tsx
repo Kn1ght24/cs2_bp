@@ -6,6 +6,7 @@ import { ToastStack } from './components/layout/ToastStack';
 import { TopBar } from './components/layout/TopBar';
 import { AdminDrawer } from './features/admin/AdminDrawer';
 import { DraftPage } from './features/draft/DraftPage';
+import { DuelPage } from './features/duel/DuelPage';
 import { LobbyPage } from './features/lobby/LobbyPage';
 import { LoginPage } from './features/login/LoginPage';
 import { SummaryPage } from './features/summary/SummaryPage';
@@ -41,6 +42,9 @@ export function App() {
     if (serverState.phase === 'veto') {
       return <VetoPage />;
     }
+    if (serverState.phase === 'duel') {
+      return <DuelPage />;
+    }
     if (serverState.phase === 'summary') {
       return <SummaryPage />;
     }
@@ -61,7 +65,7 @@ export function App() {
               <div className="flex items-center gap-2">
                 <Snowflake size={16} weight="fill" className="shrink-0 text-rose-300 animate-pulse" />
                 <span>
-                  裁判已冻结比赛流程（选人与地图 BP 已暂停）
+                  裁判已冻结比赛流程（选人、地图 BP 与单挑报分已暂停）
                   {serverState.adminControl.frozenReason
                     ? ` · 原因：${serverState.adminControl.frozenReason}`
                     : ''}

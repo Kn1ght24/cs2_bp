@@ -10,7 +10,7 @@ import {
   SpeakerSlash,
   WifiSlash
 } from '@phosphor-icons/react';
-import { canManageRoom, getSeriesFormat } from '../../constants/game';
+import { canManageRoom, getSeriesFormat, isDuelFormat } from '../../constants/game';
 import { useMatchStore } from '../../store/useMatchStore';
 import type { NavPhase, UserRole } from '../../types/match';
 import { Avatar } from '../common/Avatar';
@@ -70,7 +70,17 @@ export function TopBar() {
   const currentPhase: NavPhase = serverState ? serverState.phase : 'login';
   const isHost = canManageRoom(serverState, userId, isAdmin);
   const seriesFormat = getSeriesFormat(serverState);
+  const isDuelMode = isDuelFormat(serverState);
   const rm = role ? ROLE_META[role] : ROLE_META.spectator;
+
+  const navTabs: Array<{ id: NavPhase; code: string; label: string }> = isDuelMode
+    ? [
+        { id: 'login', code: '01', label: '进入房间' },
+        { id: 'lobby', code: '02', label: '单挑大厅' },
+        { id: 'duel', code: '03', label: '三舞台排位' },
+        { id: 'summary', code: '04', label: '赛果总览' }
+      ]
+    : NAV_TABS;
 
   const myPlayer = serverState?.players.find((p) => p.ownerUserId === userId) || null;
   const myAdmin = serverState?.admins?.find((a) => a.userId === userId) || null;
@@ -92,7 +102,7 @@ export function TopBar() {
               CS2 INHOUSE
             </div>
             <div className="font-mono-num text-[10px] tracking-widest text-slate-400">
-              5EPL · MAJOR BO3/BO5
+              5EPL · BO3/BO5 · 1V1 SOLO
             </div>
           </div>
         </div>
@@ -102,7 +112,7 @@ export function TopBar() {
           className="no-scrollbar flex items-stretch self-stretch overflow-x-auto"
           aria-label="赛事阶段导航"
         >
-          {NAV_TABS.map((tab) => {
+          {navTabs.map((tab) => {
             const tabLabel =
               tab.id === 'veto'
                 ? serverState
@@ -113,7 +123,8 @@ export function TopBar() {
             const done =
               (tab.id === 'login' && Boolean(serverState)) ||
               (tab.id === 'draft' && Boolean(serverState?.draft.completed)) ||
-              (tab.id === 'veto' && Boolean(serverState?.veto.completed));
+              (tab.id === 'veto' && Boolean(serverState?.veto.completed)) ||
+              (tab.id === 'duel' && Boolean(serverState?.duel?.completed));
             const clickable = Boolean(serverState && tab.id !== 'login' && isHost);
 
             return (

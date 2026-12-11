@@ -9,7 +9,13 @@ import {
   Snowflake,
   Trash
 } from '@phosphor-icons/react';
-import { getDeciderMapNum, getPlayer, getSeriesFormat, getTeamName } from '../../constants/game';
+import {
+  getDeciderMapNum,
+  getPlayer,
+  getSeriesFormat,
+  getTeamName,
+  isDuelFormat
+} from '../../constants/game';
 import { getMapMeta } from '../../constants/maps';
 import { useMatchStore } from '../../store/useMatchStore';
 import type { PublicRoomState, SideChoice } from '../../types/match';
@@ -26,6 +32,7 @@ export function AdminMatchTab({ state }: AdminMatchTabProps) {
   const pushToast = useMatchStore((s) => s.pushToast);
 
   const seriesFormat = getSeriesFormat(state);
+  const isDuelMode = isDuelFormat(state);
   const deciderMapNum = getDeciderMapNum(state);
 
   const [freezeReason, setFreezeReason] = useState(state.adminControl.frozenReason || '');
@@ -118,8 +125,34 @@ export function AdminMatchTab({ state }: AdminMatchTabProps) {
       {/* Tiered Resets */}
       <div className="rounded-xl border border-white/10 bg-[#0d0f15] p-3.5 space-y-2.5">
         <div className="font-mono-num text-[11px] font-bold uppercase tracking-wider text-slate-300">
-          分级重置控制
+          {isDuelMode ? '1v1 赛程与重置控制' : '分级重置控制'}
         </div>
+        {isDuelMode ? (
+          <div className="space-y-2">
+            <div className="text-[11px] leading-relaxed text-slate-400">
+              1v1 模式下可直接在三舞台卡片与对局记录中执行：确认/改判比分、撤销当前轮对局、弃权判负 (FF) 及选手退赛处理。
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                openModal({
+                  kind: 'confirm',
+                  title: '重置整局 1v1 排位赛',
+                  message: '将清空当前单挑轮次、比分与排位榜并退回大厅（保留成员名单）。',
+                  confirmLabel: '重置整局',
+                  danger: true,
+                  onConfirm: async () => {
+                    await sendAction('match:reset');
+                  }
+                })
+              }
+              className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-rose-500/45 bg-rose-500/12 px-2.5 py-2 text-[11px] font-bold text-rose-300 hover:bg-rose-500/25 cursor-pointer"
+            >
+              <Trash size={13} weight="bold" />
+              <span>重置整局 1v1 排位并退回大厅</span>
+            </button>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <button
             type="button"
@@ -183,9 +216,11 @@ export function AdminMatchTab({ state }: AdminMatchTabProps) {
             <span>重置整局</span>
           </button>
         </div>
+        )}
       </div>
 
       {/* First Pick / Veto Order Override */}
+      {!isDuelMode ? (
       <div className="rounded-xl border border-white/10 bg-[#0d0f15] p-3.5 space-y-2.5">
         <div className="font-mono-num text-[11px] font-bold uppercase tracking-wider text-slate-300">
           先手裁决与硬币重抛
@@ -228,6 +263,7 @@ export function AdminMatchTab({ state }: AdminMatchTabProps) {
           <span>裁判强制重抛硬币</span>
         </button>
       </div>
+      ) : null}
 
       {/* Draft Controls */}
       {state.draft.started ? (

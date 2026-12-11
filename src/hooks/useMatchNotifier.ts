@@ -3,7 +3,8 @@ import {
   getDraftTurnTeam,
   getPlayer,
   getVetoSteps,
-  getVetoTeam
+  getVetoTeam,
+  isMatchStarted
 } from '../constants/game';
 import { playSound, unlockAudio } from '../services/sound';
 import { useMatchStore } from '../store/useMatchStore';
@@ -34,6 +35,8 @@ export function useMatchNotifier(): void {
     bansLen: number;
     picksLen: number;
     draftLen: number;
+    duelCompletedCount: number;
+    duelPendingKey: string;
     myTurnKey: string;
   } | null>(null);
 
@@ -51,10 +54,17 @@ export function useMatchNotifier(): void {
 
   let myTurnKey = '';
   let alertTitle = '';
+  let duelCompletedCount = 0;
+  let duelPendingKey = '';
 
   if (serverState && userId) {
     const myPlayer = serverState.players.find((p) => p.ownerUserId === userId) || null;
     const frozen = Boolean(serverState.adminControl?.frozen);
+    const duel = serverState.duel;
+
+    if (duel?.started) {
+      duelCompletedCount = duel.matches.filter((m) => m.status === 'completed').length;
+    }
 
     if (
       serverState.phase === 'draft' &&
@@ -89,9 +99,29 @@ export function useMatchNotifier(): void {
           }
         }
       }
+    } else if (serverState.phase === 'duel' && duel?.started && !duel.completed && !frozen && myPlayer) {
+      const pendingConfirmMatch = duel.matches.find(
+        (m) =>
+          m.status === 'pending_confirm' &&
+          m.pendingReport &&
+          (m.p1Id === myPlayer.id || m.p2Id === myPlayer.id) &&
+          m.pendingReport.reportedByPlayerId !== myPlayer.id
+      );
+      if (pendingConfirmMatch && pendingConfirmMatch.pendingReport) {
+        duelPendingKey = `${pendingConfirmMatch.id}:${pendingConfirmMatch.pendingReport.reportedAt}`;
+        alertTitle = '【请确认单挑比分！】CS2 INHOUSE HUB';
+      } else {
+        const myLiveMatch = duel.matches.find(
+          (m) => m.status === 'live' && (m.p1Id === myPlayer.id || m.p2Id === myPlayer.id)
+        );
+        if (myLiveMatch) {
+          myTurnKey = `duel:${myLiveMatch.id}:${myLiveMatch.stage ?? 0}`;
+          alertTitle = `【轮到你在舞台 ${myLiveMatch.stage ?? '-'} 单挑！】CS2 INHOUSE HUB`;
+        }
+      }
     } else if (
       serverState.phase === 'lobby' &&
-      !serverState.draft.started &&
+      !isMatchStarted(serverState) &&
       (serverState.room.readyCheckAt || 0) > 0 &&
       myPlayer &&
       !myPlayer.ready
@@ -113,6 +143,8 @@ export function useMatchNotifier(): void {
       bansLen: serverState.veto.bans.length,
       picksLen: serverState.veto.picks.length,
       draftLen: serverState.draft.history.length,
+      duelCompletedCount,
+      duelPendingKey,
       myTurnKey
     };
 
@@ -126,14 +158,18 @@ export function useMatchNotifier(): void {
     if (nextSnapshot.coinFlippedAt > prev.coinFlippedAt) {
       playSound('coinFlip', soundMuted);
     }
-    if (nextSnapshot.readyCheckAt > prev.readyCheckAt) {
+    if (
+      nextSnapshot.readyCheckAt > prev.readyCheckAt ||
+      (nextSnapshot.duelPendingKey && nextSnapshot.duelPendingKey !== prev.duelPendingKey)
+    ) {
       playSound('readyPing', soundMuted);
     }
     if (nextSnapshot.bansLen > prev.bansLen) {
       playSound('banHammer', soundMuted);
     } else if (
       nextSnapshot.picksLen > prev.picksLen ||
-      nextSnapshot.draftLen > prev.draftLen
+      nextSnapshot.draftLen > prev.draftLen ||
+      nextSnapshot.duelCompletedCount > prev.duelCompletedCount
     ) {
       playSound('pickConfirm', soundMuted);
     }
@@ -141,7 +177,7 @@ export function useMatchNotifier(): void {
     if (nextSnapshot.myTurnKey && nextSnapshot.myTurnKey !== prev.myTurnKey) {
       playSound('turnAlert', soundMuted);
     }
-  }, [serverState, myTurnKey, soundMuted]);
+  }, [serverState, myTurnKey, duelCompletedCount, duelPendingKey, soundMuted]);
 
   useEffect(() => {
     if (!serverState) {

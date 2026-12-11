@@ -15,7 +15,12 @@ import {
 import { Avatar } from '../../components/common/Avatar';
 import { EloBadge } from '../../components/common/EloBadge';
 import { StatusDot } from '../../components/common/StatusDot';
-import { MAX_PLAYERS, MAX_SPECTATORS } from '../../constants/game';
+import {
+  MAX_SPECTATORS,
+  getMaxPlayers,
+  isDuelFormat,
+  isMatchStarted
+} from '../../constants/game';
 import { copyToClipboard } from '../../services/export';
 import { useMatchStore } from '../../store/useMatchStore';
 import type { PublicRoomState } from '../../types/match';
@@ -32,14 +37,17 @@ export function RosterGrid({ state, userId, isHost, isAdmin = false }: RosterGri
   const openModal = useMatchStore((s) => s.openModal);
   const pushToast = useMatchStore((s) => s.pushToast);
 
+  const maxPlayers = getMaxPlayers(state);
   const maxSpectators = state.maxSpectators || MAX_SPECTATORS;
-  const emptyPlayerCount = Math.max(0, MAX_PLAYERS - state.players.length);
+  const isDuelMode = isDuelFormat(state);
+  const matchStarted = isMatchStarted(state);
+  const emptyPlayerCount = Math.max(0, maxPlayers - state.players.length);
   const emptySpecCount = Math.max(0, maxSpectators - state.spectators.length);
   const inviteUrl = `${window.location.origin}/?room=${encodeURIComponent(state.roomId)}`;
 
   const amIPlayer = Boolean(userId && state.players.some((p) => p.ownerUserId === userId));
   const amISpectator = Boolean(userId && state.spectators.some((s) => s.userId === userId));
-  const canSwitchSeat = !state.draft.started;
+  const canSwitchSeat = !matchStarted;
 
   const boundPlayers = state.players.filter((p) => Boolean(p.ownerUserId));
   const readyCount = boundPlayers.filter((p) => p.ready).length;
@@ -70,7 +78,7 @@ export function RosterGrid({ state, userId, isHost, isAdmin = false }: RosterGri
               LOBBY PLAYERS // 参赛席位
             </h3>
             <span className="font-mono-num rounded-md border border-white/12 bg-white/5 px-2 py-0.5 text-xs font-bold text-slate-200">
-              {state.players.length} / {MAX_PLAYERS}
+              {state.players.length} / {maxPlayers}
             </span>
             {boundPlayers.length > 0 ? (
               <span
@@ -91,8 +99,8 @@ export function RosterGrid({ state, userId, isHost, isAdmin = false }: RosterGri
 
         <div className="grid grid-cols-1 gap-2.5 p-4 md:grid-cols-2">
           {state.players.map((player, idx) => {
-            const isCapA = state.captains.A === player.id;
-            const isCapB = state.captains.B === player.id;
+            const isCapA = !isDuelMode && state.captains.A === player.id;
+            const isCapB = !isDuelMode && state.captains.B === player.id;
             const isMe = Boolean(player.ownerUserId && player.ownerUserId === userId);
             const canEditThis = isHost || isMe;
 
@@ -182,7 +190,7 @@ export function RosterGrid({ state, userId, isHost, isAdmin = false }: RosterGri
                 <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                   <EloBadge elo={player.elo} />
 
-                  {isMe && !state.draft.started ? (
+                  {isMe && !matchStarted ? (
                     <>
                       <button
                         type="button"
@@ -214,7 +222,7 @@ export function RosterGrid({ state, userId, isHost, isAdmin = false }: RosterGri
                     </>
                   ) : null}
 
-                  {isHost ? (
+                  {isHost && !isDuelMode ? (
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
@@ -336,15 +344,15 @@ export function RosterGrid({ state, userId, isHost, isAdmin = false }: RosterGri
           </div>
           <div className="font-mono-num text-xs text-slate-400">
             {canSwitchSeat
-              ? '开选前可在参赛席与观众席之间自由切座'
-              : '选人已开始，席位已锁定'}
+              ? '开赛前可在参赛席与观众席之间自由切座'
+              : '比赛已开始，席位已锁定'}
           </div>
         </div>
 
         <div className="grid grid-cols-1 gap-2.5 p-4 sm:grid-cols-2 lg:grid-cols-3">
           {state.spectators.map((sp, idx) => {
             const isMe = Boolean(userId && sp.userId === userId);
-            const canJoinPlayer = isMe && canSwitchSeat && state.players.length < MAX_PLAYERS;
+            const canJoinPlayer = isMe && canSwitchSeat && state.players.length < maxPlayers;
             return (
               <div
                 key={sp.userId}
@@ -390,7 +398,7 @@ export function RosterGrid({ state, userId, isHost, isAdmin = false }: RosterGri
                       title={
                         canJoinPlayer
                           ? '切换至参赛席位'
-                          : `参赛席已满 ${MAX_PLAYERS} 人`
+                          : `参赛席已满 ${maxPlayers} 人`
                       }
                       onClick={() => void sendAction('seat:switch', { target: 'player' })}
                       className="inline-flex items-center gap-1 rounded-md border border-emerald-400/45 bg-emerald-500/15 px-2 py-1 text-[11px] font-bold text-emerald-200 transition hover:bg-emerald-500 hover:text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
@@ -400,7 +408,7 @@ export function RosterGrid({ state, userId, isHost, isAdmin = false }: RosterGri
                     </button>
                   ) : null}
 
-                  {isAdmin && canSwitchSeat && state.players.length < MAX_PLAYERS ? (
+                  {isAdmin && canSwitchSeat && state.players.length < maxPlayers ? (
                     <button
                       type="button"
                       title={`将 ${sp.name} 调入参赛席`}
@@ -479,7 +487,7 @@ export function RosterGrid({ state, userId, isHost, isAdmin = false }: RosterGri
           <div className="flex flex-wrap items-center gap-2 border-t border-white/8 bg-[#0d0f15] px-4 py-3 text-xs text-slate-400">
             <span className="inline-flex items-center gap-1.5 font-semibold text-purple-300">
               <ShieldCheck size={14} weight="fill" />
-              <span>超级裁判席（不占 10+6 名额）：</span>
+              <span>超级裁判席（不占 {maxPlayers}+{maxSpectators} 名额）：</span>
             </span>
             {state.admins.map((adm) => (
               <span

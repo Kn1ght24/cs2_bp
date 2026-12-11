@@ -118,6 +118,10 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
     AVATAR_PALETTE,
     MAX_PLAYERS = 10,
     MAX_SPECTATORS = 6,
+    getMaxPlayers = () => MAX_PLAYERS,
+    isMatchStarted = (s) => Boolean(s?.draft?.started),
+    syncAutoDuelRounds = () => {},
+    syncDuelParticipantProfiles = () => {},
     getPlayer,
     getTeamName,
     getSeriesConfig,
@@ -133,6 +137,8 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
     getUserRoleInRoom
   } = helpers;
 
+  const maxPlayers = getMaxPlayers(state);
+  const matchStarted = isMatchStarted(state);
   const actorName = resolveActorDisplayName(state, actorUserId);
 
   switch (type) {
@@ -144,11 +150,13 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
 
       const owned = state.players.find((p) => p.ownerUserId === actorUserId);
       if (owned) {
-        if (!state.draft.started) {
+        if (!matchStarted) {
           state.players = state.players.filter((p) => p.id !== owned.id);
           reconcileCaptains(state);
+          syncAutoDuelRounds(state);
         } else {
           owned.ownerUserId = null;
+          syncDuelParticipantProfiles(state);
         }
         syncMemberVoteProfiles(state, actorUserId, {
           name: adminProfile.name,
@@ -157,7 +165,7 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
         });
         appendAuditLog(state, actorUserId, actorName, '退回裁判席', `${actorName} 退出参赛坑位，仅保留裁判席`);
         state.version += 1;
-        return { ok: true, notice: '已退回独立裁判席（不占 10 人参赛名额）' };
+        return { ok: true, notice: `已退回独立裁判席（不占 ${maxPlayers} 人参赛名额）` };
       }
 
       // 下场参战：优先认领指定槽位或同名未绑定槽位
@@ -183,16 +191,17 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
           color: targetSlot.color,
           isSpectator: false
         });
+        syncDuelParticipantProfiles(state);
         appendAuditLog(state, actorUserId, actorName, '下场参战', `${actorName} 认领参赛席位 ${targetSlot.name}`);
         state.version += 1;
         return { ok: true, notice: `已下场参战（绑定席位 ${targetSlot.name}）` };
       }
 
-      if (state.draft.started) {
-        return { ok: false, message: '选人已开始，请先解绑空位或在成员列表使用替补入场' };
+      if (matchStarted) {
+        return { ok: false, message: '比赛已开始，请先解绑空位或在成员列表使用替补入场' };
       }
-      if (state.players.length >= MAX_PLAYERS) {
-        return { ok: false, message: '参赛席已满 10 人，请先移出一名成员后再下场参战' };
+      if (state.players.length >= maxPlayers) {
+        return { ok: false, message: `参赛席已满 ${maxPlayers} 人，请先移出一名成员后再下场参战` };
       }
 
       const newPlayer = {
@@ -216,12 +225,13 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
         syncTeamNameToCaptain(state, 'B');
       }
       state.spectators = state.spectators.filter((s) => s.userId !== actorUserId);
+      syncAutoDuelRounds(state);
       syncMemberVoteProfiles(state, actorUserId, {
         name: newPlayer.name,
         color: newPlayer.color,
         isSpectator: false
       });
-      appendAuditLog(state, actorUserId, actorName, '下场参战', `${actorName} 加入 10 人参赛席位`);
+      appendAuditLog(state, actorUserId, actorName, '拉入参赛席', `将管理员 ${actorName} 加入 ${maxPlayers} 人参赛席位`);
       state.version += 1;
       return { ok: true, notice: '已进入参赛席位' };
     }
@@ -253,13 +263,14 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
         kickedUserId = player.ownerUserId || null;
         targetName = player.name;
 
-        if (!state.draft.started) {
+        if (!matchStarted) {
           state.players = state.players.filter((p) => p.id !== player.id);
           reconcileCaptains(state);
           invalidateMatchProgress(state);
         } else {
-          // 选人/BP 已开始时保留选手卡片与进度，仅解绑原账号并强断其连接，等待热替补
+          // 选人/单挑已开始时保留选手卡片与进度，仅解绑原账号并强断其连接，等待热替补
           player.ownerUserId = null;
+          syncDuelParticipantProfiles(state);
         }
       }
 
@@ -322,11 +333,11 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
       const targetUserId = String(safePayload.userId || '');
       const spec = state.spectators.find((s) => s.userId === targetUserId);
       if (!spec) return { ok: false, message: '未找到目标观战成员' };
-      if (state.draft.started) {
-        return { ok: false, message: '选人已开始，请使用“赛中热替补”替换场上成员' };
+      if (matchStarted) {
+        return { ok: false, message: '比赛已开始，请使用“赛中热替补”替换场上成员' };
       }
-      if (state.players.length >= MAX_PLAYERS) {
-        return { ok: false, message: '参赛席位已满 10 人' };
+      if (state.players.length >= maxPlayers) {
+        return { ok: false, message: `参赛席位已满 ${maxPlayers} 人` };
       }
 
       state.spectators = state.spectators.filter((s) => s.userId !== targetUserId);
@@ -348,6 +359,7 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
         state.captains.B = newPlayer.id;
         syncTeamNameToCaptain(state, 'B');
       }
+      syncAutoDuelRounds(state);
       syncMemberVoteProfiles(state, spec.userId, {
         name: newPlayer.name,
         color: newPlayer.color,
@@ -388,11 +400,13 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
         });
       }
 
-      if (!state.draft.started && !safePayload.keepSlot) {
+      if (!matchStarted && !safePayload.keepSlot) {
         state.players = state.players.filter((p) => p.id !== target.id);
         reconcileCaptains(state);
+        syncAutoDuelRounds(state);
       } else {
         target.ownerUserId = null;
+        syncDuelParticipantProfiles(state);
       }
 
       appendAuditLog(state, actorUserId, actorName, '移入观战席', `将 ${targetName} 移入观战席`);
@@ -427,6 +441,7 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
         });
       }
       appendAuditLog(state, actorUserId, actorName, '解绑玩家槽位', `解绑席位 ${target.name}（${target.id}）的在线认领`);
+      syncDuelParticipantProfiles(state);
       state.version += 1;
       return { ok: true, notice: `已解绑 ${target.name} 的账号绑定` };
     }
@@ -481,6 +496,7 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
         color: target.color,
         isSpectator: false
       });
+      syncDuelParticipantProfiles(state);
 
       appendAuditLog(
         state,

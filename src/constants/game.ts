@@ -68,13 +68,31 @@ export const ROLES = [
 ] as const;
 
 export const MAX_PLAYERS = 10;
+export const MAX_PLAYERS_1V1 = 16;
 export const MAX_SPECTATORS = 6;
+export const DUEL_MAX_ROUNDS = 7;
+
+export const DUEL_PRESET_MAPS = [
+  'aim_map',
+  'aim_redline',
+  'am_grass',
+  'de_mirage 中路',
+  'de_dust2 A大'
+] as const;
+
+export const DUEL_PRESET_RULES = [
+  'MR8 (先拿9分)',
+  'MR12 (先拿13分)',
+  'AK·M4 步枪局 (MR8)',
+  'AWP 单挑局 (MR8)'
+] as const;
 
 export const DRAFT_SEQUENCE: readonly TeamKey[] = ['A', 'B', 'B', 'A', 'A', 'B', 'B', 'A'];
 export const PICKEM_SCORE_OPTIONS: readonly PickemScoreOption[] = ['3-0', '3-1', '3-2'];
 export const PICKEM_SCORE_OPTIONS_BY_FORMAT: Record<SeriesFormat, readonly PickemScoreOption[]> = {
   BO3: ['2-0', '2-1'],
-  BO5: ['3-0', '3-1', '3-2']
+  BO5: ['3-0', '3-1', '3-2'],
+  '1V1': []
 };
 
 export interface VetoStepConfig {
@@ -105,7 +123,47 @@ export const BO5_VETO_STEPS: readonly VetoStepConfig[] = [
 ];
 
 export function getSeriesFormat(s: PublicRoomState | null | undefined): SeriesFormat {
-  return s?.room?.seriesFormat === 'BO3' ? 'BO3' : 'BO5';
+  const fmt = s?.room?.seriesFormat;
+  if (fmt === 'BO3' || fmt === '1V1') return fmt;
+  return 'BO5';
+}
+
+export function isDuelFormat(s: PublicRoomState | null | undefined): boolean {
+  return getSeriesFormat(s) === '1V1';
+}
+
+export function getMaxPlayers(s: PublicRoomState | null | undefined): number {
+  if (s?.maxPlayers && s.maxPlayers > 0) return s.maxPlayers;
+  return isDuelFormat(s) ? MAX_PLAYERS_1V1 : MAX_PLAYERS;
+}
+
+export function isMatchStarted(s: PublicRoomState | null | undefined): boolean {
+  return Boolean(s?.draft?.started || s?.duel?.started);
+}
+
+export function getRecommendedSwissRounds(playerCount: number): number {
+  if (playerCount <= 2) return 1;
+  return Math.max(1, Math.min(DUEL_MAX_ROUNDS, Math.ceil(Math.log2(playerCount))));
+}
+
+export function estimateDuelRatingDelta(
+  r1: number,
+  r2: number,
+  score1: number,
+  score2: number
+): { winnerNum: 1 | 2; delta: number; multiplier: number } | null {
+  if (!Number.isInteger(score1) || !Number.isInteger(score2) || score1 === score2) {
+    return null;
+  }
+  const winnerNum = score1 > score2 ? 1 : 2;
+  const rW = winnerNum === 1 ? r1 : r2;
+  const rL = winnerNum === 1 ? r2 : r1;
+  const expectedWin = 1 / (1 + Math.pow(10, (rL - rW) / 400));
+  const maxScore = Math.max(score1, score2, 1);
+  const marginRatio = Math.abs(score1 - score2) / maxScore;
+  const multiplier = Math.round((0.75 + 0.75 * marginRatio) * 100) / 100;
+  const delta = Math.max(4, Math.min(60, Math.round(32 * (1 - expectedWin) * multiplier)));
+  return { winnerNum, delta, multiplier };
 }
 
 export function getVetoSteps(s: PublicRoomState | null | undefined): readonly VetoStepConfig[] {

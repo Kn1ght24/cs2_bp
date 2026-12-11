@@ -19,6 +19,7 @@ const PHASE_LABEL: Record<string, string> = {
   lobby: '大厅准备',
   draft: '5EPL 选人',
   veto: '地图 BP',
+  duel: '1v1 单挑排位',
   summary: '对阵总览'
 };
 
@@ -120,8 +121,9 @@ export function GlobalRoomsModal({ onClose }: GlobalRoomsModalProps) {
                     ) : null}
                   </div>
                   <div className="font-mono-num text-[11px] text-slate-400">
-                    参赛 {rm.playerCount}/10 · 在线 {rm.onlineCount} 人 · 观战 {rm.spectatorCount} 人 · 裁判{' '}
-                    {rm.adminCount} 人
+                    {rm.seriesFormat ? `[${rm.seriesFormat}] · ` : ''}参赛 {rm.playerCount}/
+                    {rm.maxPlayers || 10} · 在线 {rm.onlineCount} 人 · 观战 {rm.spectatorCount}{' '}
+                    人 · 裁判 {rm.adminCount} 人
                   </div>
                 </div>
 

@@ -10,6 +10,7 @@ import {
   getPlayer,
   getSeriesFormat,
   getTeamName,
+  isDuelFormat,
   resolvePickSides
 } from '../../constants/game';
 import { getMapMeta } from '../../constants/maps';
@@ -19,6 +20,7 @@ import {
   copyToClipboard
 } from '../../services/export';
 import { useMatchStore } from '../../store/useMatchStore';
+import { DuelSummaryView } from '../duel/DuelSummaryView';
 import { PickemPanel } from './PickemPanel';
 import { PostmatchPanel } from './PostmatchPanel';
 
@@ -33,6 +35,9 @@ export function SummaryPage() {
   if (!serverState) return null;
 
   const isHost = canManageRoom(serverState, userId, isAdmin);
+  if (isDuelFormat(serverState)) {
+    return <DuelSummaryView state={serverState} userId={userId} isHost={isHost} />;
+  }
   const seriesFormat = getSeriesFormat(serverState);
   const deciderMapNum = getDeciderMapNum(serverState);
   const announcement = buildMatchAnnouncement(serverState);

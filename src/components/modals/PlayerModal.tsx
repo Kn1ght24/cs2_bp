@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { ROLES, canManageRoom } from '../../constants/game';
+import { ROLES, canManageRoom, isMatchStarted } from '../../constants/game';
 import { useMatchStore } from '../../store/useMatchStore';
 import type { Player } from '../../types/match';
 import { ModalShell } from '../common/ModalShell';
@@ -19,7 +19,7 @@ export function PlayerModal({ player, onClose }: PlayerModalProps) {
   const isHost = canManageRoom(serverState, userId, isAdmin);
   const isOwner = Boolean(player?.ownerUserId && player.ownerUserId === userId);
   const isUnclaimed = !player || !player.ownerUserId;
-  const draftLocked = Boolean(serverState?.draft.started);
+  const draftLocked = isMatchStarted(serverState);
   const canEditElo = !draftLocked && (isOwner || (isHost && isUnclaimed));
 
   const [name, setName] = useState(player?.name || '');
@@ -112,7 +112,7 @@ export function PlayerModal({ player, onClose }: PlayerModalProps) {
               {canEditElo
                 ? '5E ELO 分数'
                 : draftLocked
-                ? '5E ELO (开选后已锁定)'
+                ? '5E ELO (开赛后已锁定)'
                 : '5E ELO (仅选手本人可改)'}
             </label>
             <input

@@ -1,10 +1,10 @@
-export type Phase = 'lobby' | 'draft' | 'veto' | 'summary';
+export type Phase = 'lobby' | 'draft' | 'veto' | 'duel' | 'summary';
 export type NavPhase = 'login' | Phase;
 export type UserRole = 'admin' | 'host' | 'captainA' | 'captainB' | 'player' | 'spectator';
 export type TeamKey = 'A' | 'B';
 export type SideChoice = 'CT' | 'T';
 export type DeciderSideMode = 'KNIFE' | 'A_CT' | 'A_T';
-export type SeriesFormat = 'BO3' | 'BO5';
+export type SeriesFormat = 'BO3' | 'BO5' | '1V1';
 export type TimerScope = 'draft' | 'veto';
 
 export interface AdminProfile {
@@ -43,8 +43,10 @@ export interface AuditLogItem {
 export interface GlobalRoomSummary {
   roomId: string;
   title: string;
+  seriesFormat?: SeriesFormat;
   phase: Phase;
   playerCount: number;
+  maxPlayers?: number;
   onlineCount: number;
   spectatorCount: number;
   adminCount: number;
@@ -190,6 +192,142 @@ export interface VetoState {
   timerRunning: boolean;
 }
 
+export type DuelSeedingMode = 'elo' | 'random';
+export type DuelMatchStatus = 'queued' | 'live' | 'pending_confirm' | 'completed' | 'bye';
+
+export interface DuelConfig {
+  fixedMapName: string;
+  ruleNote: string;
+  totalRounds: number;
+  autoRounds: boolean;
+  seedingMode: DuelSeedingMode;
+  allowPlayerReport: boolean;
+  stageCount: number;
+}
+
+export interface DuelParticipant {
+  playerId: string;
+  ownerUserId: string | null;
+  online: boolean;
+  name: string;
+  color: string;
+  avatarUrl: string;
+  startRating: number;
+  withdrawn: boolean;
+  withdrawnRound: number | null;
+}
+
+export interface DuelPendingReport {
+  score1: number;
+  score2: number;
+  reportedByPlayerId: string;
+  reportedByName: string;
+  reportedAt: number;
+}
+
+export interface DuelBet {
+  userId: string;
+  voterName: string;
+  voterColor: string;
+  isSpectator: boolean;
+  pickPlayerId: string;
+  updatedAt: number;
+}
+
+export interface DuelMatch {
+  id: string;
+  round: number;
+  orderInRound: number;
+  stage: number | null;
+  status: DuelMatchStatus;
+  p1Id: string;
+  p2Id: string | null;
+  score1: number | null;
+  score2: number | null;
+  winnerId: string | null;
+  forfeit: boolean;
+  forfeitReason: string;
+  pendingReport: DuelPendingReport | null;
+  p1RatingBefore: number | null;
+  p2RatingBefore: number | null;
+  ratingDelta: number;
+  marginMultiplier: number | null;
+  completedSeq: number | null;
+  startedAt: number | null;
+  completedAt: number | null;
+  bets: DuelBet[];
+}
+
+export interface DuelStanding {
+  rank: number;
+  playerId: string;
+  name: string;
+  color: string;
+  avatarUrl: string;
+  ownerUserId: string | null;
+  online: boolean;
+  startRating: number;
+  rating: number;
+  ratingDelta: number;
+  wins: number;
+  losses: number;
+  byes: number;
+  played: number;
+  roundsFor: number;
+  roundsAgainst: number;
+  roundDiff: number;
+  buchholz: number;
+  currentStreak: number;
+  maxWinStreak: number;
+  withdrawn: boolean;
+  withdrawnRound: number | null;
+}
+
+export interface DuelAward {
+  id: string;
+  title: string;
+  subtitle: string;
+  playerId: string;
+  playerName: string;
+  playerColor: string;
+  metric: string;
+}
+
+export interface DuelPickemLeader {
+  userId: string;
+  voterName: string;
+  voterColor: string;
+  isSpectator: boolean;
+  totalBets: number;
+  settledBets: number;
+  hits: number;
+  misses: number;
+  accuracyPct: number;
+}
+
+export interface DuelStageSlot {
+  stage: number;
+  matchId: string | null;
+}
+
+export interface DuelState {
+  started: boolean;
+  completed: boolean;
+  startedAt: number | null;
+  finishedAt: number | null;
+  config: DuelConfig;
+  currentRound: number;
+  currentRoundDone: boolean;
+  canNextRound: boolean;
+  lastActivityAt: number;
+  stages: DuelStageSlot[];
+  participants: DuelParticipant[];
+  matches: DuelMatch[];
+  standings: DuelStanding[];
+  awards: DuelAward[];
+  pickemLeaderboard: DuelPickemLeader[];
+}
+
 export interface PublicRoomState {
   version: number;
   roomId: string;
@@ -204,6 +342,7 @@ export interface PublicRoomState {
   spectators: Spectator[];
   onlineCount: number;
   spectatorCount: number;
+  maxPlayers?: number;
   maxSpectators?: number;
   captains: {
     A: string | null;
@@ -214,6 +353,7 @@ export interface PublicRoomState {
   veto: VetoState;
   pickem: PickemState;
   postmatch: PostmatchState;
+  duel: DuelState;
 }
 
 export interface MeResponse {

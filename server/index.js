@@ -28,6 +28,7 @@ const {
 
 const {
   ALL_CS2_MAPS,
+  getMaxPlayers,
   getSeriesConfig,
   getDraftPool,
   getUserRoleInRoom,
@@ -529,8 +530,10 @@ function createApp(options = {}) {
       list.push({
         roomId: id,
         title: record.state.room.title,
+        seriesFormat: record.state.room.seriesFormat,
         phase: record.state.phase,
         playerCount: record.state.players.length,
+        maxPlayers: getMaxPlayers(record.state),
         onlineCount: onlineIds.length,
         spectatorCount: record.state.spectators.length,
         adminCount: (record.state.admins || []).length,

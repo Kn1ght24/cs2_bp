@@ -18,6 +18,7 @@ import {
 } from '@phosphor-icons/react';
 import { Avatar } from '../../components/common/Avatar';
 import { StatusDot } from '../../components/common/StatusDot';
+import { getMaxPlayers, isDuelFormat, isMatchStarted } from '../../constants/game';
 import { copyToClipboard } from '../../services/export';
 import { useMatchStore } from '../../store/useMatchStore';
 import type { PublicRoomState } from '../../types/match';
@@ -50,6 +51,9 @@ export function AdminMembersTab({ state, userId }: AdminMembersTabProps) {
 
   const myPlayer = state.players.find((p) => p.ownerUserId === userId) || null;
   const unownedSlots = state.players.filter((p) => !p.ownerUserId);
+  const maxPlayers = getMaxPlayers(state);
+  const isDuelMode = isDuelFormat(state);
+  const matchStarted = isMatchStarted(state);
 
   const handlePasswordSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -112,7 +116,7 @@ export function AdminMembersTab({ state, userId }: AdminMembersTabProps) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-xs font-bold text-white">
-              当前席位：{myPlayer ? `参赛席 (${myPlayer.name})` : '独立裁判席（不占 10 人坑）'}
+              当前席位：{myPlayer ? `参赛席 (${myPlayer.name})` : `独立裁判席（不占 ${maxPlayers} 人坑）`}
             </div>
             <div className="text-[11px] text-slate-400">
               {myPlayer ? '可随时退回裁判席腾出比赛名额' : '人手不足时可一键下场占座参战'}
@@ -331,7 +335,7 @@ export function AdminMembersTab({ state, userId }: AdminMembersTabProps) {
       {/* Players Enforcement List */}
       <div className="space-y-2">
         <div className="flex items-center justify-between text-xs font-bold text-slate-300">
-          <span>参赛队员强制管理 ({state.players.length}/10)</span>
+          <span>参赛队员强制管理 ({state.players.length}/{maxPlayers})</span>
           {userId && state.hostUserId !== userId ? (
             <button
               type="button"
@@ -395,32 +399,34 @@ export function AdminMembersTab({ state, userId }: AdminMembersTabProps) {
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => void sendAction('admin:setCaptain', { slot: 'A', playerId: p.id })}
-                        title="设为队长 A（支持赛中热移交）"
-                        className={`rounded border px-1.5 py-0.5 text-[10px] font-bold cursor-pointer ${
-                          isCapA
-                            ? 'border-sky-400 bg-sky-500 text-slate-950'
-                            : 'border-white/12 bg-white/5 text-slate-300 hover:border-sky-400/50'
-                        }`}
-                      >
-                        A
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void sendAction('admin:setCaptain', { slot: 'B', playerId: p.id })}
-                        title="设为队长 B（支持赛中热移交）"
-                        className={`rounded border px-1.5 py-0.5 text-[10px] font-bold cursor-pointer ${
-                          isCapB
-                            ? 'border-amber-400 bg-amber-500 text-slate-950'
-                            : 'border-white/12 bg-white/5 text-slate-300 hover:border-amber-400/50'
-                        }`}
-                      >
-                        B
-                      </button>
-                    </div>
+                    {!isDuelMode ? (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void sendAction('admin:setCaptain', { slot: 'A', playerId: p.id })}
+                          title="设为队长 A（支持赛中热移交）"
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-bold cursor-pointer ${
+                            isCapA
+                              ? 'border-sky-400 bg-sky-500 text-slate-950'
+                              : 'border-white/12 bg-white/5 text-slate-300 hover:border-sky-400/50'
+                          }`}
+                        >
+                          A
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void sendAction('admin:setCaptain', { slot: 'B', playerId: p.id })}
+                          title="设为队长 B（支持赛中热移交）"
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-bold cursor-pointer ${
+                            isCapB
+                              ? 'border-amber-400 bg-amber-500 text-slate-950'
+                              : 'border-white/12 bg-white/5 text-slate-300 hover:border-amber-400/50'
+                          }`}
+                        >
+                          B
+                        </button>
+                      </div>
+                    ) : null}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 border-t border-white/6 pt-2">
@@ -529,7 +535,7 @@ export function AdminMembersTab({ state, userId }: AdminMembersTabProps) {
                   <span className="truncate text-xs font-semibold text-white">{sp.name}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  {!state.draft.started && state.players.length < 10 ? (
+                  {!matchStarted && state.players.length < maxPlayers ? (
                     <button
                       type="button"
                       onClick={() => void sendAction('admin:moveToPlayer', { userId: sp.userId })}

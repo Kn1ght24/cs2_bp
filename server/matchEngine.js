@@ -14,6 +14,16 @@ const {
   isUserBanned,
   applyAdminAction
 } = require('./adminActions');
+const {
+  MAX_PLAYERS_1V1,
+  DUEL_MAX_ROUNDS,
+  getRecommendedSwissRounds,
+  createEmptyDuel,
+  ensureDuelState,
+  syncDuelParticipantProfiles,
+  applyDuelAction,
+  buildPublicDuelState
+} = require('./duelEngine');
 
 const ALL_CS2_MAPS = [
   { id: 'de_mirage', name: 'MIRAGE', cn: '荒漠迷城', activeDefault: true },
@@ -67,7 +77,24 @@ const MAX_SPECTATORS = 6;
 
 const DRAFT_SEQUENCE = ['A', 'B', 'B', 'A', 'A', 'B', 'B', 'A'];
 
-const VALID_SERIES_FORMATS = new Set(['BO3', 'BO5']);
+const VALID_SERIES_FORMATS = new Set(['BO3', 'BO5', '1V1']);
+
+function getMaxPlayers(state) {
+  return state?.room?.seriesFormat === '1V1' ? MAX_PLAYERS_1V1 : MAX_PLAYERS;
+}
+
+function isMatchStarted(state) {
+  return Boolean(state?.draft?.started || state?.duel?.started);
+}
+
+function syncAutoDuelRounds(state) {
+  const duel = ensureDuelState(state);
+  if (!duel.started && duel.config.autoRounds) {
+    const count = Array.isArray(state.players) ? state.players.length : 0;
+    const maxPossible = Math.max(1, Math.min(DUEL_MAX_ROUNDS, count - 1 || 1));
+    duel.config.totalRounds = Math.min(maxPossible, getRecommendedSwissRounds(count));
+  }
+}
 
 const PICKEM_SCORES_BY_FORMAT = {
   BO3: new Set(['2-0', '2-1']),
@@ -420,6 +447,12 @@ function invalidateMatchProgress(state) {
   state.veto = createEmptyVeto();
   state.pickem = createEmptyPickem();
   state.postmatch = createEmptyPostmatch();
+  const prevCfg = state.duel?.config ? { ...state.duel.config } : createEmptyDuel().config;
+  state.duel = {
+    ...createEmptyDuel(),
+    config: prevCfg
+  };
+  syncAutoDuelRounds(state);
   if (state.phase !== 'lobby') {
     state.phase = 'lobby';
   }
@@ -497,6 +530,7 @@ function createRoomState({ roomId, hostUser, isAdmin = false, joinAsReferee = fa
     veto: createEmptyVeto(),
     pickem: createEmptyPickem(),
     postmatch: createEmptyPostmatch(),
+    duel: createEmptyDuel(),
     nextPlayerSeq: hostPlayer ? 2 : 1
   };
 
@@ -563,13 +597,14 @@ function joinOrReconnectUser(
     owned.name = cleanNick;
     owned.color = color;
     owned.avatarUrl = finalAvatar;
-    if (!state.draft.started && parsedElo !== null && parsedElo !== owned.elo) {
+    if (!isMatchStarted(state) && parsedElo !== null && parsedElo !== owned.elo) {
       owned.elo = parsedElo;
       owned.ready = false;
     }
     if (parsedRole) {
       owned.role = parsedRole;
     }
+    syncDuelParticipantProfiles(state);
     if (state.captains.A === owned.id && state.room.teamAName === `TEAM ${prevName.toUpperCase()}`) {
       state.room.teamAName = `TEAM ${cleanNick.toUpperCase()}`;
     }
@@ -610,7 +645,7 @@ function joinOrReconnectUser(
     claimable.name = cleanNick;
     claimable.color = color;
     if (finalAvatar) claimable.avatarUrl = finalAvatar;
-    if (!state.draft.started && parsedElo !== null) {
+    if (!isMatchStarted(state) && parsedElo !== null) {
       claimable.elo = parsedElo;
     }
     if (parsedRole) {
@@ -619,6 +654,7 @@ function joinOrReconnectUser(
     claimable.ready = false;
     state.spectators = state.spectators.filter((s) => s.userId !== userId);
     syncMemberVoteProfiles(state, userId, { name: cleanNick, color, isSpectator: false });
+    syncDuelParticipantProfiles(state);
     state.version += 1;
     return {
       ok: true,
@@ -628,8 +664,9 @@ function joinOrReconnectUser(
     };
   }
 
-  // 3. 大厅未满 10 人且未开选时直接占座
-  if (!state.draft.started && state.players.length < MAX_PLAYERS) {
+  // 3. 大厅未满上限且未开赛时直接占座
+  const maxPlayers = getMaxPlayers(state);
+  if (!isMatchStarted(state) && state.players.length < maxPlayers) {
     const newPlayer = {
       id: `p_${state.nextPlayerSeq++}`,
       ownerUserId: userId,
@@ -653,6 +690,7 @@ function joinOrReconnectUser(
     }
     state.spectators = state.spectators.filter((s) => s.userId !== userId);
     syncMemberVoteProfiles(state, userId, { name: cleanNick, color, isSpectator: false });
+    syncAutoDuelRounds(state);
     state.version += 1;
     return {
       ok: true,
@@ -679,7 +717,7 @@ function joinOrReconnectUser(
       role: null,
       claimedPlayerId: null,
       spectator: false,
-      message: `房间参赛席（${MAX_PLAYERS}人）与观众席（${MAX_SPECTATORS}人）均已满员`
+      message: `房间参赛席（${maxPlayers}人）与观众席（${MAX_SPECTATORS}人）均已满员`
     };
   }
 
@@ -771,11 +809,13 @@ function leaveUser(state, userId, onlineUserIds = []) {
 
   const owned = state.players.find((p) => p.ownerUserId === userId);
   if (owned) {
-    if (!state.draft.started) {
+    if (!isMatchStarted(state)) {
       state.players = state.players.filter((p) => p.id !== owned.id);
       reconcileCaptains(state);
+      syncAutoDuelRounds(state);
     } else {
       owned.ownerUserId = null;
+      syncDuelParticipantProfiles(state);
     }
   }
 
@@ -922,6 +962,17 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
   const isAdmin = Boolean(options.isAdmin || isRoomAdminUser(state, actorUserId));
   const isHost = Boolean(options.force || isAdmin || (actorUserId && state.hostUserId === actorUserId));
 
+  if (type.startsWith('duel:')) {
+    return applyDuelAction(state, actorUserId, type, safePayload, {
+      isAdmin,
+      isHost,
+      force: Boolean(options.force),
+      resolveRoomMemberProfile,
+      appendAuditLog,
+      resolveActorDisplayName
+    });
+  }
+
   if (type.startsWith('admin:')) {
     if (!options.force && !isAdmin) {
       return { ok: false, message: '仅超级管理员可执行该裁判指令' };
@@ -931,6 +982,10 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
       AVATAR_PALETTE,
       MAX_PLAYERS,
       MAX_SPECTATORS,
+      getMaxPlayers,
+      isMatchStarted,
+      syncAutoDuelRounds,
+      syncDuelParticipantProfiles,
       getPlayer,
       getTeamName,
       getSeriesConfig,
@@ -954,25 +1009,52 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
       if (safePayload.seriesFormat !== undefined) {
         const nextFmt = String(safePayload.seriesFormat || '').trim().toUpperCase();
         if (!VALID_SERIES_FORMATS.has(nextFmt)) {
-          return { ok: false, message: '仅支持 BO3 或 BO5 赛制' };
+          return { ok: false, message: '仅支持 BO3、BO5 或 1V1 赛制' };
         }
         const currFmt = normalizeSeriesFormat(state.room.seriesFormat);
         if (nextFmt !== currFmt) {
-          if (state.veto.started) {
-            return { ok: false, message: '地图 BP 已开始，请先重置 BP 后再切换赛制' };
+          if (currFmt === '1V1') {
+            if (state.duel?.started) {
+              return { ok: false, message: '1v1 排位赛已开启，请先重置整局后再切换赛制' };
+            }
+            if (state.players.length > MAX_PLAYERS) {
+              return {
+                ok: false,
+                message: `当前参赛席有 ${state.players.length} 人，切回 ${nextFmt} 前请先移出多余选手至 ${MAX_PLAYERS} 人以内`
+              };
+            }
+          } else if (nextFmt === '1V1' && (state.draft.started || state.veto.started)) {
+            return {
+              ok: false,
+              message: '5v5 选人或 BP 已开始，请先重置整局后再切换为 1V1'
+            };
+          } else if (nextFmt !== '1V1' && state.veto.started) {
+            return {
+              ok: false,
+              message: '地图 BP 已开始，请先重置 BP 后再切换赛制'
+            };
           }
+
           state.room.seriesFormat = nextFmt;
-          if (
-            safePayload.title === undefined &&
-            (state.room.title === 'CS2 INHOUSE // GRAND FINAL BO5' ||
-              state.room.title === 'CS2 INHOUSE // GRAND FINAL BO3')
-          ) {
-            state.room.title = `CS2 INHOUSE // GRAND FINAL ${nextFmt}`;
+          const defaultTitles = new Set([
+            'CS2 INHOUSE // GRAND FINAL BO5',
+            'CS2 INHOUSE // GRAND FINAL BO3',
+            'CS2 INHOUSE // 1V1 SOLO RANKED'
+          ]);
+          if (safePayload.title === undefined && defaultTitles.has(state.room.title)) {
+            state.room.title =
+              nextFmt === '1V1'
+                ? 'CS2 INHOUSE // 1V1 SOLO RANKED'
+                : `CS2 INHOUSE // GRAND FINAL ${nextFmt}`;
           }
-          const nextCfg = getSeriesConfig(nextFmt);
-          for (const vote of Object.values(state.pickem?.votes || {})) {
-            if (vote && vote.seriesScore && !nextCfg.validPickemScores.has(vote.seriesScore)) {
-              vote.seriesScore = null;
+          if (nextFmt === '1V1') {
+            syncAutoDuelRounds(state);
+          } else {
+            const nextCfg = getSeriesConfig(nextFmt);
+            for (const vote of Object.values(state.pickem?.votes || {})) {
+              if (vote && vote.seriesScore && !nextCfg.validPickemScores.has(vote.seriesScore)) {
+                vote.seriesScore = null;
+              }
             }
           }
         }
@@ -993,7 +1075,9 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
 
     case 'player:add': {
       if (!isHost) return { ok: false, message: '仅房主可添加玩家' };
-      if (state.players.length >= MAX_PLAYERS) return { ok: false, message: '房间已满 10 人' };
+      if (isMatchStarted(state)) return { ok: false, message: '比赛已开始，请先重置对局后再调整参赛名单' };
+      const maxPlayers = getMaxPlayers(state);
+      if (state.players.length >= maxPlayers) return { ok: false, message: `房间已满 ${maxPlayers} 人` };
       const name = sanitizeText(safePayload.name, 24);
       if (!name) return { ok: false, message: '玩家 ID 不能为空' };
       const elo = clampElo(safePayload.elo, 2100);
@@ -1032,8 +1116,8 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
       if (safePayload.elo !== undefined) {
         const nextElo = clampElo(safePayload.elo, target.elo);
         if (nextElo !== target.elo) {
-          if (state.draft.started) {
-            return { ok: false, message: '选人已开始，选手 ELO 已锁定不可修改' };
+          if (isMatchStarted(state)) {
+            return { ok: false, message: '比赛已开始，选手 ELO 已锁定不可修改' };
           }
           if (target.ownerUserId && !isOwner && !options.force) {
             return { ok: false, message: '已认领选手的 ELO 仅可由选手本人修改' };
@@ -1066,6 +1150,7 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
           });
         }
       }
+      syncDuelParticipantProfiles(state);
       state.version += 1;
       return { ok: true };
     }
@@ -1083,12 +1168,13 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
 
     case 'player:bulkImport': {
       if (!isHost) return { ok: false, message: '仅房主可批量导入名单' };
+      const maxPlayers = getMaxPlayers(state);
       const rawText = String(safePayload.text ?? '');
       const lines = rawText
         .split(/\r?\n/)
         .map((l) => l.trim())
         .filter(Boolean)
-        .slice(0, MAX_PLAYERS);
+        .slice(0, maxPlayers);
 
       if (lines.length < 2) {
         return { ok: false, message: '至少输入 2 名玩家' };
@@ -1137,13 +1223,21 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
 
     case 'player:fillDemo': {
       if (!isHost) return { ok: false, message: '仅房主可补全示例阵容' };
-      if (state.players.length >= MAX_PLAYERS) {
-        return { ok: false, message: '当前已有 10 名玩家，无需补位' };
+      const maxPlayers = getMaxPlayers(state);
+      const isDuel = state.room.seriesFormat === '1V1';
+      const defaultTarget = isDuel ? (state.players.length < 8 ? 8 : MAX_PLAYERS_1V1) : MAX_PLAYERS;
+      const requestedTarget = Number.parseInt(String(safePayload.targetCount ?? ''), 10);
+      const targetCount = Number.isNaN(requestedTarget)
+        ? defaultTarget
+        : Math.max(2, Math.min(maxPlayers, requestedTarget));
+
+      if (state.players.length >= targetCount) {
+        return { ok: false, message: `当前已有 ${state.players.length} 名玩家，无需补位` };
       }
 
       const existingNames = new Set(state.players.map((p) => p.name.toLowerCase()));
       for (const demo of DEMO_PLAYERS) {
-        if (state.players.length >= MAX_PLAYERS) break;
+        if (state.players.length >= targetCount) break;
         if (existingNames.has(demo.name.toLowerCase())) continue;
         existingNames.add(demo.name.toLowerCase());
         state.players.push({
@@ -1158,17 +1252,16 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
         });
       }
 
-      // 若极端重名导致仍不足 10 人，使用序号兜底补足
       let fillerIdx = 1;
-      while (state.players.length < MAX_PLAYERS) {
-        const name = `Bot_Player${fillerIdx++}`;
+      while (state.players.length < targetCount) {
+        const name = `Solo_Bot${fillerIdx++}`;
         if (existingNames.has(name.toLowerCase())) continue;
         existingNames.add(name.toLowerCase());
         state.players.push({
           id: `p_${state.nextPlayerSeq++}`,
           ownerUserId: null,
           name,
-          elo: 2000,
+          elo: Math.max(1750, 2250 - fillerIdx * 35),
           role: ROLES[state.players.length % ROLES.length],
           color: AVATAR_PALETTE[state.players.length % AVATAR_PALETTE.length],
           avatarUrl: '',
@@ -1179,16 +1272,17 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
       reconcileCaptains(state);
       invalidateMatchProgress(state);
       state.version += 1;
-      return { ok: true, notice: '已补齐 10 人内战名单', sideEffects: { stopTimer: true } };
+      return { ok: true, notice: `已补齐 ${state.players.length} 人参赛名单`, sideEffects: { stopTimer: true } };
     }
 
     case 'seat:switch': {
       if (!options.force && !isAdmin && state.adminControl?.frozen) {
         return { ok: false, message: '裁判已冻结比赛流程，暂不可切换席位' };
       }
-      if (state.draft.started) {
-        return { ok: false, message: '选人已开始，无法自主切换席位' };
+      if (isMatchStarted(state)) {
+        return { ok: false, message: '比赛已开始，无法自主切换席位' };
       }
+      const maxPlayers = getMaxPlayers(state);
       const target = safePayload.target === 'spectator' ? 'spectator' : safePayload.target === 'player' ? 'player' : '';
       if (!target) {
         return { ok: false, message: '无效的目标席位类型' };
@@ -1214,6 +1308,7 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
         });
         state.players = state.players.filter((p) => p.id !== owned.id);
         reconcileCaptains(state);
+        syncAutoDuelRounds(state);
         syncMemberVoteProfiles(state, actorUserId, {
           name: owned.name,
           color: owned.color,
@@ -1227,8 +1322,8 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
         if (target === 'spectator') {
           return { ok: true };
         }
-        if (state.players.length >= MAX_PLAYERS) {
-          return { ok: false, message: `参赛席已满 ${MAX_PLAYERS} 人` };
+        if (state.players.length >= maxPlayers) {
+          return { ok: false, message: `参赛席已满 ${maxPlayers} 人` };
         }
         state.spectators = state.spectators.filter((s) => s.userId !== actorUserId);
         const newPlayer = {
@@ -1249,6 +1344,7 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
           state.captains.B = newPlayer.id;
           syncTeamNameToCaptain(state, 'B');
         }
+        syncAutoDuelRounds(state);
         syncMemberVoteProfiles(state, actorUserId, {
           name: newPlayer.name,
           color: newPlayer.color,
@@ -1262,8 +1358,8 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
     }
 
     case 'player:toggleReady': {
-      if (state.draft.started) {
-        return { ok: false, message: '选人已开始，无需切换准备状态' };
+      if (isMatchStarted(state)) {
+        return { ok: false, message: '比赛已开始，无需切换准备状态' };
       }
       const owned = actorUserId ? state.players.find((p) => p.ownerUserId === actorUserId) : null;
       if (!owned) {
@@ -1276,7 +1372,7 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
 
     case 'lobby:readyCheck': {
       if (!isHost) return { ok: false, message: '仅房主可发起准备点名' };
-      if (state.draft.started) return { ok: false, message: '选人已开始，无需发起准备点名' };
+      if (isMatchStarted(state)) return { ok: false, message: '比赛已开始，无需发起准备点名' };
       const boundPlayers = state.players.filter((p) => Boolean(p.ownerUserId));
       const unreadyCount = boundPlayers.filter((p) => !p.ready).length;
       state.room.readyCheckAt = Date.now();
@@ -1365,6 +1461,7 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
     case 'phase:set': {
       if (!isHost) return { ok: false, message: '仅房主可切换赛事阶段' };
       const targetPhase = String(safePayload.phase || '');
+      const isDuelMode = state.room.seriesFormat === '1V1';
       if (targetPhase === 'lobby') {
         state.draft.timerRunning = false;
         state.veto.timerRunning = false;
@@ -1372,7 +1469,24 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
         state.version += 1;
         return { ok: true, sideEffects: { stopTimer: true } };
       }
+      if (targetPhase === 'duel') {
+        if (!isDuelMode) return { ok: false, message: '仅 1V1 单挑排位赛制可进入三舞台阶段' };
+        if (!state.duel?.started) {
+          return applyDuelAction(state, actorUserId, 'duel:start', safePayload, {
+            isAdmin,
+            isHost,
+            force: Boolean(options.force),
+            resolveRoomMemberProfile,
+            appendAuditLog,
+            resolveActorDisplayName
+          });
+        }
+        state.phase = 'duel';
+        state.version += 1;
+        return { ok: true, sideEffects: { stopTimer: true } };
+      }
       if (targetPhase === 'draft') {
+        if (isDuelMode) return { ok: false, message: '1V1 单挑排位赛制无需 5EPL 选人' };
         state.veto.timerRunning = false;
         if (!state.draft.started) return startDraftInternal(state);
         state.phase = 'draft';
@@ -1380,6 +1494,7 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
         return { ok: true, sideEffects: { stopTimer: true } };
       }
       if (targetPhase === 'veto') {
+        if (isDuelMode) return { ok: false, message: '1V1 单挑排位赛地图固定，无需地图 BP' };
         state.draft.timerRunning = false;
         if (!state.veto.started) return startVetoInternal(state);
         state.phase = 'veto';
@@ -1390,6 +1505,12 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
         };
       }
       if (targetPhase === 'summary') {
+        if (isDuelMode) {
+          if (!state.duel?.started) return { ok: false, message: '请先开启 1v1 单挑排位赛' };
+          state.phase = 'summary';
+          state.version += 1;
+          return { ok: true, sideEffects: { stopTimer: true } };
+        }
         const cfg = getSeriesConfig(state);
         if (!state.veto.completed) return { ok: false, message: `请先完成 ${cfg.format} 地图 BP` };
         state.draft.timerRunning = false;
@@ -1879,6 +2000,7 @@ function getPublicState(state, onlineUserIds = []) {
     })),
     onlineCount: onlineSet.size,
     spectatorCount: state.spectators.length,
+    maxPlayers: getMaxPlayers(state),
     maxSpectators: MAX_SPECTATORS,
     captains: { ...state.captains },
     activeMapIds: [...state.activeMapIds],
@@ -1914,7 +2036,8 @@ function getPublicState(state, onlineUserIds = []) {
         .map((v) => ({ ...v }))
         .sort((a, b) => b.updatedAt - a.updatedAt),
       finishedAt: state.postmatch?.finishedAt ?? null
-    }
+    },
+    duel: buildPublicDuelState(state, onlineSet)
   };
 }
 
@@ -1924,7 +2047,10 @@ module.exports = {
   AVATAR_PALETTE,
   ROLES,
   MAX_PLAYERS,
+  MAX_PLAYERS_1V1,
   MAX_SPECTATORS,
+  getMaxPlayers,
+  isMatchStarted,
   DRAFT_SEQUENCE,
   VALID_SERIES_FORMATS,
   PICKEM_SCORES_BY_FORMAT,

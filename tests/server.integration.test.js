@@ -602,5 +602,169 @@ test('地图 BP 服务端倒计时超时自动执行 BAN/PICK 与选边、暂停
   assert.equal((await sock.emitAction('veto:timerToggle')).ok, true);
   assert.equal((await sock.emitAction('admin:setTimer', { scope: 'veto', seconds: 5 })).ok, true);
   const afterAutoSide = await sock.waitForState((s) => s.veto.picks.length === 1);
-  assert.ok(['CT', 'T'].includes(afterAutoSide.veto.picks[0].side));
+  assert.equal(afterAutoSide.veto.picks[0].side === 'CT' || afterAutoSide.veto.picks[0].side === 'T', true);
+});
+
+test('1v1 单挑排位赛三舞台并行、自助报分确认、舞台押注与全局房间接口集成验证', async (t) => {
+  const adminKey = 'test_duel_admin_key_1234567890';
+  const appCtx = createApp({
+    nodeEnv: 'test',
+    cookieSecure: false,
+    adminKey
+  });
+
+  await new Promise((resolve) => appCtx.server.listen(0, '127.0.0.1', resolve));
+  const { port } = appCtx.server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const wsUrl = `ws://127.0.0.1:${port}/socket.io/?EIO=4&transport=websocket`;
+
+  const sockets = [];
+  t.after(async () => {
+    for (const s of sockets) s.close();
+    await appCtx.close();
+  });
+
+  const hostClient = new HttpSessionClient(baseUrl);
+  await hostClient.request('/api/me');
+  const createRes = await hostClient.request('/api/room/enter', {
+    method: 'POST',
+    body: {
+      roomId: 'SOLO-1V1',
+      password: 'duelpass',
+      nickname: 'SoloHost',
+      elo: 2350
+    }
+  });
+  assert.equal(createRes.status, 200);
+
+  const p2Client = new HttpSessionClient(baseUrl);
+  await p2Client.request('/api/me');
+  const joinP2 = await p2Client.request('/api/room/enter', {
+    method: 'POST',
+    body: { roomId: 'SOLO-1V1', password: 'duelpass', nickname: 'SoloRival', elo: 2150 }
+  });
+  assert.equal(joinP2.status, 200);
+
+  const hostSock = new MiniSocketClient(wsUrl, hostClient.cookieHeader());
+  const p2Sock = new MiniSocketClient(wsUrl, p2Client.cookieHeader());
+  sockets.push(hostSock, p2Sock);
+  await Promise.all([hostSock.connect(), p2Sock.connect()]);
+
+  // 切换为 1V1 并补至 8 人，校验管理员全局接口返回 1V1 / maxPlayers=16
+  assert.equal((await hostSock.emitAction('room:updateMeta', { seriesFormat: '1V1' })).ok, true);
+  assert.equal((await hostSock.emitAction('player:fillDemo')).ok, true);
+  const lobbyState = await p2Sock.waitForState(
+    (s) => s.room.seriesFormat === '1V1' && s.players.length === 8
+  );
+  assert.equal(lobbyState.maxPlayers, 16);
+
+  const adminClient = new HttpSessionClient(baseUrl);
+  await adminClient.request('/api/me');
+  const adminLogin = await adminClient.request('/api/admin/auth', {
+    method: 'POST',
+    body: { adminKey }
+  });
+  assert.equal(adminLogin.status, 200);
+  const roomsRes = await adminClient.request('/api/admin/rooms');
+  assert.equal(roomsRes.status, 200);
+  const soloSummary = roomsRes.data.rooms.find((r) => r.roomId === 'SOLO-1V1');
+  assert.equal(soloSummary.seriesFormat, '1V1');
+  assert.equal(soloSummary.maxPlayers, 16);
+
+  // 配置固定地图并开赛，验证三舞台并行
+  assert.equal(
+    (await hostSock.emitAction('duel:updateConfig', {
+      fixedMapName: 'aim_map',
+      ruleNote: 'MR8 (先拿9分)',
+      seedingMode: 'elo',
+      totalRounds: 2
+    })).ok,
+    true
+  );
+  assert.equal((await hostSock.emitAction('duel:start')).ok, true);
+
+  let duelState = await p2Sock.waitForState((s) => s.phase === 'duel' && s.duel.started);
+  const liveMatches = duelState.duel.matches.filter((m) => m.status === 'live');
+  assert.equal(liveMatches.length, 3);
+  assert.equal(duelState.duel.matches.filter((m) => m.status === 'queued').length, 1);
+
+  const p2PlayerId = duelState.players.find((p) => p.name === 'SoloRival').id;
+  let p2Match = duelState.duel.matches.find((m) => m.p1Id === p2PlayerId || m.p2Id === p2PlayerId);
+  assert.ok(p2Match);
+
+  // 若 SoloRival 首轮排在第 4 场候场，先打完舞台 1 让其自动补位上台
+  if (p2Match.status === 'queued') {
+    const firstStageMatch = liveMatches.find((m) => m.stage === 1) || liveMatches[0];
+    assert.equal(
+      (await hostSock.emitAction('duel:submitScore', {
+        matchId: firstStageMatch.id,
+        score1: 9,
+        score2: 4
+      })).ok,
+      true
+    );
+    duelState = await p2Sock.waitForState(
+      (s) => s.duel.matches.find((m) => m.id === p2Match.id)?.status === 'live'
+    );
+    p2Match = duelState.duel.matches.find((m) => m.id === p2Match.id);
+  }
+
+  // 验证另一场进行中对局上 p2Sock 可押注，且对自己所在场次禁止押注
+  const otherLive = duelState.duel.matches.find(
+    (m) => m.status === 'live' && m.id !== p2Match.id
+  );
+  assert.ok(otherLive);
+  assert.equal(
+    (await p2Sock.emitAction('duel:bet', { matchId: p2Match.id, pickPlayerId: p2PlayerId })).ok,
+    false
+  );
+  assert.equal(
+    (await p2Sock.emitAction('duel:bet', { matchId: otherLive.id, pickPlayerId: otherLive.p1Id })).ok,
+    true
+  );
+
+  // p2 提交自助报分 9:6 -> 等待确认 -> 房主批准并推进第 1 轮剩余场次
+  assert.equal(
+    (await p2Sock.emitAction('duel:submitScore', {
+      matchId: p2Match.id,
+      score1: p2Match.p1Id === p2PlayerId ? 9 : 6,
+      score2: p2Match.p1Id === p2PlayerId ? 6 : 9
+    })).ok,
+    true
+  );
+  const pendingState = await hostSock.waitForState(
+    (s) => s.duel.matches.find((m) => m.id === p2Match.id)?.status === 'pending_confirm'
+  );
+  assert.equal(pendingState.duel.matches.find((m) => m.id === p2Match.id).pendingReport.score1 > 0, true);
+
+  assert.equal((await hostSock.emitAction('duel:confirmScore', { matchId: p2Match.id })).ok, true);
+
+  // 完成当前轮全部余下舞台对局
+  let latest = await hostSock.waitForState(
+    (s) => s.duel.matches.find((m) => m.id === p2Match.id)?.status === 'completed'
+  );
+  for (;;) {
+    const remLive = latest.duel.matches.filter(
+      (m) => m.round === 1 && (m.status === 'live' || m.status === 'pending_confirm')
+    );
+    if (!remLive.length) break;
+    assert.equal(
+      (await hostSock.emitAction('duel:submitScore', {
+        matchId: remLive[0].id,
+        score1: 9,
+        score2: 5
+      })).ok,
+      true
+    );
+    latest = await hostSock.waitForState(
+      (s) => s.duel.matches.find((m) => m.id === remLive[0].id)?.status === 'completed'
+    );
+  }
+  assert.equal(latest.duel.currentRoundDone, true);
+  assert.equal(latest.duel.canNextRound, true);
+
+  // 进入 summary 结榜
+  assert.equal((await hostSock.emitAction('duel:finish')).ok, true);
+  const endState = await p2Sock.waitForState((s) => s.phase === 'summary' && s.duel.completed);
+  assert.equal(endState.duel.standings.length, 8);
 });

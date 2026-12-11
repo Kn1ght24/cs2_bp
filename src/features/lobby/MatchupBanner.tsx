@@ -4,6 +4,8 @@ import {
   BellRinging,
   Coins,
   Copy,
+  Crosshair,
+  MapPin,
   MapTrifold,
   Play,
   ShareNetwork,
@@ -12,7 +14,16 @@ import {
   UserPlus,
   Users
 } from '@phosphor-icons/react';
-import { getPlayer, getSeriesFormat } from '../../constants/game';
+import {
+  DUEL_PRESET_MAPS,
+  DUEL_PRESET_RULES,
+  getMaxPlayers,
+  getPlayer,
+  getRecommendedSwissRounds,
+  getSeriesFormat,
+  isDuelFormat,
+  isMatchStarted
+} from '../../constants/game';
 import { copyToClipboard } from '../../services/export';
 import { useMatchStore } from '../../store/useMatchStore';
 import type { PublicRoomState, SeriesFormat } from '../../types/match';
@@ -54,9 +65,27 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
   const capA = getPlayer(state, state.captains.A);
   const capB = getPlayer(state, state.captains.B);
   const seriesFormat = getSeriesFormat(state);
-  const ready = Boolean(
-    state.players.length === 10 && capA && capB && capA.id !== capB.id
-  );
+  const isDuelMode = isDuelFormat(state);
+  const maxPlayers = getMaxPlayers(state);
+  const matchStarted = isMatchStarted(state);
+  const duel = state.duel;
+
+  const [duelMapDraft, setDuelMapDraft] = useState(duel.config.fixedMapName);
+  const [duelMapFocused, setDuelMapFocused] = useState(false);
+  const [duelRuleDraft, setDuelRuleDraft] = useState(duel.config.ruleNote);
+  const [duelRuleFocused, setDuelRuleFocused] = useState(false);
+
+  useEffect(() => {
+    if (!duelMapFocused) setDuelMapDraft(duel.config.fixedMapName);
+  }, [duel.config.fixedMapName, duelMapFocused]);
+
+  useEffect(() => {
+    if (!duelRuleFocused) setDuelRuleDraft(duel.config.ruleNote);
+  }, [duel.config.ruleNote, duelRuleFocused]);
+
+  const ready = isDuelMode
+    ? state.players.length >= 2 && state.players.length <= maxPlayers
+    : Boolean(state.players.length === 10 && capA && capB && capA.id !== capB.id);
   const boundPlayers = state.players.filter((p) => Boolean(p.ownerUserId));
   const readyCount = boundPlayers.filter((p) => p.ready).length;
   const unreadyCount = boundPlayers.length - readyCount;
@@ -81,6 +110,27 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
 
   const handleStartDraft = () => {
     if (!isHost || !ready) return;
+    if (isDuelMode) {
+      if (duel.started) {
+        void sendAction('phase:set', { phase: 'duel' });
+        return;
+      }
+      if (unreadyCount > 0) {
+        openModal({
+          kind: 'confirm',
+          title: '仍有选手尚未点击准备',
+          message: `当前有 ${unreadyCount} 名已入座真人选手尚未准备就绪（已准备 ${readyCount}/${boundPlayers.length}），确定仍要立即开启 1v1 单挑排位赛吗？`,
+          confirmLabel: '仍要开赛',
+          onConfirm: async () => {
+            await sendAction('duel:start');
+          }
+        });
+        return;
+      }
+      void sendAction('duel:start');
+      return;
+    }
+
     if (unreadyCount > 0) {
       openModal({
         kind: 'confirm',
@@ -94,6 +144,26 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
       return;
     }
     void sendAction('draft:start');
+  };
+
+  const handleDuelMapCommit = () => {
+    setDuelMapFocused(false);
+    const trimmed = duelMapDraft.trim();
+    if (isHost && !duel.started && trimmed && trimmed !== duel.config.fixedMapName) {
+      void sendAction('duel:updateConfig', { fixedMapName: trimmed });
+    } else {
+      setDuelMapDraft(duel.config.fixedMapName);
+    }
+  };
+
+  const handleDuelRuleCommit = () => {
+    setDuelRuleFocused(false);
+    const trimmed = duelRuleDraft.trim();
+    if (isHost && !duel.started && trimmed && trimmed !== duel.config.ruleNote) {
+      void sendAction('duel:updateConfig', { ruleNote: trimmed });
+    } else {
+      setDuelRuleDraft(duel.config.ruleNote);
+    }
   };
 
   const handleTitleCommit = () => {
@@ -159,15 +229,15 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* BO3 / BO5 Format Switcher */}
+          {/* BO3 / BO5 / 1V1 Format Switcher */}
           <div
             className="inline-flex items-center rounded-lg border border-white/12 bg-[#0d0f15] p-0.5"
             role="group"
             aria-label="赛事赛制选择"
           >
-            {(['BO3', 'BO5'] as const satisfies readonly SeriesFormat[]).map((fmt) => {
+            {(['BO3', 'BO5', '1V1'] as const satisfies readonly SeriesFormat[]).map((fmt) => {
               const active = seriesFormat === fmt;
-              const canSwitch = isHost && !state.veto.started;
+              const canSwitch = isHost && !state.veto.started && !matchStarted;
               return (
                 <button
                   key={fmt}
@@ -175,9 +245,9 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
                   disabled={!canSwitch}
                   title={
                     canSwitch
-                      ? `切换赛制为 ${fmt}`
-                      : state.veto.started
-                      ? 'BP 已开始，无法切换赛制'
+                      ? `切换赛制为 ${fmt === '1V1' ? '1V1 单挑排位' : fmt}`
+                      : matchStarted || state.veto.started
+                      ? '比赛已开始，请先重置后再切换赛制'
                       : `当前赛制：${seriesFormat}`
                   }
                   onClick={() => {
@@ -191,7 +261,7 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
                       : 'text-slate-400 hover:text-white'
                   } ${canSwitch ? 'cursor-pointer' : 'cursor-default opacity-85'}`}
                 >
-                  {fmt}
+                  {fmt === '1V1' ? '1V1 单挑' : fmt}
                 </button>
               );
             })}
@@ -221,7 +291,7 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
             <>
               <button
                 type="button"
-                disabled={state.draft.started}
+                disabled={matchStarted}
                 onClick={() => void sendAction('lobby:readyCheck')}
                 title="向所有已入座未准备队员发送准备提醒"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/22 active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
@@ -230,14 +300,16 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
                 <span>全员点名 ({readyCount}/{boundPlayers.length})</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => openModal({ kind: 'mapPool' })}
-                className="font-mono-num inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-white/25 hover:bg-white/10 active:scale-[0.98] cursor-pointer"
-              >
-                <MapTrifold size={13} weight="bold" />
-                <span>地图池 ({state.activeMapIds.length}/7)</span>
-              </button>
+              {!isDuelMode ? (
+                <button
+                  type="button"
+                  onClick={() => openModal({ kind: 'mapPool' })}
+                  className="font-mono-num inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-white/25 hover:bg-white/10 active:scale-[0.98] cursor-pointer"
+                >
+                  <MapTrifold size={13} weight="bold" />
+                  <span>地图池 ({state.activeMapIds.length}/7)</span>
+                </button>
+              ) : null}
 
               <button
                 type="button"
@@ -248,14 +320,20 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
                 <span>批量导入</span>
               </button>
 
-              {state.players.length < 10 ? (
+              {state.players.length < maxPlayers ? (
                 <button
                   type="button"
                   onClick={() => void sendAction('player:fillDemo')}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-white/25 hover:bg-white/10 active:scale-[0.98] cursor-pointer"
                 >
                   <Users size={13} weight="bold" />
-                  <span>补满 10 人</span>
+                  <span>
+                    {isDuelMode
+                      ? state.players.length < 8
+                        ? '补至 8 人'
+                        : '补满 16 人'
+                      : '补满 10 人'}
+                  </span>
                 </button>
               ) : null}
 
@@ -272,8 +350,254 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
         </div>
       </div>
 
-      {/* VS Grid */}
-      <div className="grid grid-cols-1 divide-y divide-white/8 lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+      {/* Mode Specific Main Grid */}
+      {isDuelMode ? (
+        <div className="grid grid-cols-1 divide-y divide-white/8 lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+          {/* Fixed Map & Rule Setup */}
+          <div className="lg:col-span-5 p-5 space-y-3.5 bg-gradient-to-br from-[#ff5500]/[0.06] via-transparent to-transparent">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono-num inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-[#ff884d]">
+                <MapPin size={13} weight="fill" />
+                <span>FIXED ARENA // 固定地图免 BP</span>
+              </span>
+              <span className="font-mono-num text-[10px] text-slate-400">全员同图三舞台并打</span>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="duel-fixed-map"
+                className="font-mono-num block text-[11px] font-semibold text-slate-300"
+              >
+                单挑固定地图名称
+              </label>
+              <input
+                id="duel-fixed-map"
+                type="text"
+                maxLength={36}
+                disabled={!isHost || duel.started}
+                value={duelMapDraft}
+                onFocus={() => setDuelMapFocused(true)}
+                onChange={(e) => setDuelMapDraft(e.target.value)}
+                onBlur={handleDuelMapCommit}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                }}
+                className="w-full rounded-lg border border-white/12 bg-[#0d0f15] px-3 py-2 text-sm font-bold text-white outline-none transition focus:border-[#ff5500] disabled:opacity-65"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {DUEL_PRESET_MAPS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    disabled={!isHost || duel.started}
+                    onClick={() =>
+                      void sendAction('duel:updateConfig', { fixedMapName: preset })
+                    }
+                    className={`font-mono-num rounded-md border px-2 py-0.5 text-[10px] font-semibold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                      duel.config.fixedMapName === preset
+                        ? 'border-[#ff5500] bg-[#ff5500]/20 text-[#ff884d]'
+                        : 'border-white/10 bg-white/4 text-slate-300 hover:border-white/25'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="duel-rule-note"
+                className="font-mono-num block text-[11px] font-semibold text-slate-300"
+              >
+                单局胜负规则标注
+              </label>
+              <input
+                id="duel-rule-note"
+                type="text"
+                maxLength={48}
+                disabled={!isHost || duel.started}
+                value={duelRuleDraft}
+                onFocus={() => setDuelRuleFocused(true)}
+                onChange={(e) => setDuelRuleDraft(e.target.value)}
+                onBlur={handleDuelRuleCommit}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                }}
+                className="w-full rounded-lg border border-white/12 bg-[#0d0f15] px-3 py-1.5 text-xs text-slate-100 outline-none transition focus:border-[#ff5500] disabled:opacity-65"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {DUEL_PRESET_RULES.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    disabled={!isHost || duel.started}
+                    onClick={() =>
+                      void sendAction('duel:updateConfig', { ruleNote: preset })
+                    }
+                    className={`font-mono-num rounded-md border px-2 py-0.5 text-[10px] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                      duel.config.ruleNote === preset
+                        ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
+                        : 'border-white/10 bg-white/4 text-slate-400 hover:border-white/25'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Swiss Rules & Stage Controls */}
+          <div className="lg:col-span-4 p-5 space-y-3.5 bg-[#101218]">
+            <div className="font-mono-num flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-sky-400">
+              <Crosshair size={13} weight="bold" />
+              <span>SWISS RANKED // 瑞士轮三舞台设置</span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="rounded-xl border border-white/10 bg-[#141720] p-2.5 space-y-1">
+                <div className="text-[10px] text-slate-400">瑞士轮轮数</div>
+                <div className="flex items-center justify-between gap-2">
+                  <select
+                    aria-label="瑞士轮总轮数"
+                    disabled={!isHost || duel.started}
+                    value={duel.config.totalRounds}
+                    onChange={(e) =>
+                      void sendAction('duel:updateConfig', {
+                        totalRounds: Number.parseInt(e.target.value, 10),
+                        autoRounds: false
+                      })
+                    }
+                    className="font-mono-num rounded border border-white/12 bg-[#0d0f15] px-2 py-1 text-xs font-bold text-white outline-none disabled:opacity-60"
+                  >
+                    {[1, 2, 3, 4, 5, 6, 7].map((r) => (
+                      <option key={r} value={r}>
+                        {r} 轮
+                      </option>
+                    ))}
+                  </select>
+                  {isHost && !duel.started ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void sendAction('duel:updateConfig', { autoRounds: true })
+                      }
+                      className={`font-mono-num rounded px-1.5 py-0.5 text-[10px] font-bold cursor-pointer ${
+                        duel.config.autoRounds
+                          ? 'bg-sky-500/20 text-sky-300'
+                          : 'bg-white/6 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      推荐({getRecommendedSwissRounds(state.players.length)})
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-white/10 bg-[#141720] p-2.5 space-y-1">
+                <div className="text-[10px] text-slate-400">首轮配对方式</div>
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    disabled={!isHost || duel.started}
+                    onClick={() =>
+                      void sendAction('duel:updateConfig', { seedingMode: 'elo' })
+                    }
+                    className={`flex-1 rounded py-1 text-[11px] font-bold cursor-pointer disabled:opacity-60 ${
+                      duel.config.seedingMode === 'elo'
+                        ? 'bg-sky-500 text-slate-950'
+                        : 'bg-white/6 text-slate-300'
+                    }`}
+                  >
+                    ELO 种子
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isHost || duel.started}
+                    onClick={() =>
+                      void sendAction('duel:updateConfig', { seedingMode: 'random' })
+                    }
+                    className={`flex-1 rounded py-1 text-[11px] font-bold cursor-pointer disabled:opacity-60 ${
+                      duel.config.seedingMode === 'random'
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'bg-white/6 text-slate-300'
+                    }`}
+                  >
+                    随机
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between rounded-xl border border-white/10 bg-[#141720] px-3 py-2 text-xs">
+              <div>
+                <div className="font-semibold text-white">选手自助报分 + 对手确认</div>
+                <div className="text-[10px] text-slate-400">
+                  开启后台上选手可自填比分，对手点确认生效（房主随时可录分/仲裁）
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={!isHost || duel.started}
+                onClick={() =>
+                  void sendAction('duel:updateConfig', {
+                    allowPlayerReport: !duel.config.allowPlayerReport
+                  })
+                }
+                className={`font-mono-num shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer disabled:opacity-60 ${
+                  duel.config.allowPlayerReport
+                    ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-300'
+                    : 'border-white/12 bg-white/5 text-slate-400'
+                }`}
+              >
+                {duel.config.allowPlayerReport ? '已开启' : '仅房主'}
+              </button>
+            </div>
+          </div>
+
+          {/* Launch Box */}
+          <div className="lg:col-span-3 p-5 flex flex-col justify-between gap-3 bg-[#101218]">
+            <div className="space-y-1.5">
+              <div className="font-mono-num text-[11px] font-bold tracking-wider text-emerald-400">
+                RATING // 起始分与实时算分
+              </div>
+              <p className="text-xs leading-relaxed text-slate-300">
+                开赛后锁定每位选手 <strong className="text-white">5E ELO</strong>{' '}
+                作为起始单挑排位分；三舞台同时开打，每次录分后结合
+                <strong className="text-emerald-300">双方分差倍率</strong>
+                全自动实时结算排位分涨跌与瑞士轮榜。
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={!isHost || !ready}
+              onClick={handleStartDraft}
+              className={`font-display inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-xs font-bold tracking-wider transition active:scale-[0.98] ${
+                ready && isHost
+                  ? 'bg-[#ff5500] text-white shadow-[0_6px_20px_rgba(255,85,0,0.3)] hover:bg-[#ff6b22] cursor-pointer'
+                  : 'border border-white/10 bg-white/5 text-slate-400 cursor-not-allowed'
+              }`}
+            >
+              <Play size={14} weight="fill" />
+              <span>
+                {duel.started
+                  ? '进入三舞台单挑面板'
+                  : isHost
+                  ? ready
+                    ? unreadyCount > 0
+                      ? `开启 1v1 单挑排位 (${state.players.length}人 · ${unreadyCount}未准备)`
+                      : `确定人数并开启 1v1 排位 (${state.players.length} 人)`
+                    : `至少需 2 名参赛选手 (${state.players.length}/${maxPlayers})`
+                  : `等待房主开启 1v1 排位 (${state.players.length} 人)`}
+              </span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        /* VS Grid for 5v5 BO3/BO5 */
+        <div className="grid grid-cols-1 divide-y divide-white/8 lg:grid-cols-12 lg:divide-x lg:divide-y-0">
         {/* Team A */}
         <div className="lg:col-span-4 bg-gradient-to-br from-sky-500/[0.08] via-transparent to-transparent p-5 flex flex-col justify-between gap-4">
           <div className="flex items-center justify-between gap-2">
@@ -422,6 +746,7 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }

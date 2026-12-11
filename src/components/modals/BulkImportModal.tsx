@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { getMaxPlayers } from '../../constants/game';
 import { useMatchStore } from '../../store/useMatchStore';
 import { ModalShell } from '../common/ModalShell';
 
@@ -9,6 +10,7 @@ interface BulkImportModalProps {
 export function BulkImportModal({ onClose }: BulkImportModalProps) {
   const serverState = useMatchStore((s) => s.serverState);
   const sendAction = useMatchStore((s) => s.sendAction);
+  const maxPlayers = getMaxPlayers(serverState);
 
   const initialText = serverState
     ? serverState.players.map((p) => `${p.name}, ${p.elo}, ${p.role}`).join('\n')
@@ -31,7 +33,7 @@ export function BulkImportModal({ onClose }: BulkImportModalProps) {
 
   return (
     <ModalShell
-      title="批量导入参赛名单（最多 10 人）"
+      title={`批量导入参赛名单（最多 ${maxPlayers} 人）`}
       subtitle="每行格式：玩家ID, ELO分数(500~4000), 擅长位置"
       wide
       onClose={onClose}
