@@ -2,13 +2,21 @@
 
 ---
 
+## [2.5.1] - 2026-12-11
+
+### 📝 文档更新
+*   使用 `v2.5.0` 最新实机界面重新采集并替换 `docs/screenshots/` 中 5v5 全流程 5 张预览截图（`01_login_desktop.png` ~ `05_summary_desktop.png`），完整展现首页 5E ELO 与管理员入口、大厅 BO3/BO5/1V1 赛制切换与 6 人观众席、BO5 BP 精简 Pick'Em 竞猜，以及赛后回合比分记分牌、Pick'Em 结算与 MVP 投票厅。
+*   优化 `README.md` 阅读体验：精炼核心功能描述、新增「1v1 排位分与榜单规则速览」及 `v2.5.0` 常见问答（统一 `1000` 起步、5E 种子用途与 MR35 规则说明），并修正 `CHANGELOG.md` 中 `v2.5.0` 的本地文件绝对路径链接为仓库相对路径。
+
+---
+
 ## [2.5.0] - 2026-12-11
 
 ### ✨ 1v1 单挑排位赛规则升级与瑞士轮可视化池子图
 *   **移除固定地图选择**：前后端彻底移除 `fixedMapName` 与 `DUEL_PRESET_MAPS` 地图输入框及战报/JSON 导出字段，1v1 房间在大厅直接聚焦单局规则与瑞士轮参数设置（旧 Payload 传入时静默忽略）。
 *   **默认单局胜负升级为 MR35（先拿 35 分）**：预置规则更新为 `MR35 (先拿35分)`、`AK·M4 步枪局 (MR35)`、`AWP 单挑局 (MR35)` 与 `MR16 (先拿16分)`，三舞台录分输入框占位提示同步调整为 `35`。
 *   **统一起始排位分 `1000` + 5E ELO 种子排序**：开赛后全员统一从 `DUEL_START_RATING = 1000` 起步零和结算单挑分；选手 5E ELO 锁定为 `seedElo` 与 `seedRank`（#1..#N）专用于首轮折半交叉配对及并列破局，同时为「爆冷之王」新增无实时分差时回退 5E 种子分差逆袭的判定逻辑。
-*   **新增可视化可交互瑞士轮战绩池图**（[DuelSwissPoolDiagram.tsx](file:///d:/l3379/Documents/agy%20object/cs2_bp/src/features/duel/DuelSwissPoolDiagram.tsx)）：引擎新增 `swissPools` 快照数据并在三舞台实时界面与赛果总览页渲染按轮次分池（含同池与跨池标识），支持点击任意选手名高亮跨轮晋级轨迹时间轴、展开单局详情与一键跳转/派至对应舞台。
+*   **新增可视化可交互瑞士轮战绩池图**（[src/features/duel/DuelSwissPoolDiagram.tsx](src/features/duel/DuelSwissPoolDiagram.tsx)）：引擎新增 `swissPools` 快照数据并在三舞台实时界面与赛果总览页渲染按轮次分池（含同池与跨池标识），支持点击任意选手名高亮跨轮晋级轨迹时间轴、展开单局详情与一键跳转/派至对应舞台。
 
 ### 🧪 测试与报告更新
 *   同步更新 `tests/duelEngine.test.js`、`tests/server.integration.test.js` 与 `tests/e2e/duel_1v1_playwright.py`，完整验证 MR35 局分、统一 `1000` 起步零和计算、5E 种子首轮爆冷及交互式瑞士轮池子图与 `swissPools` 导出。
