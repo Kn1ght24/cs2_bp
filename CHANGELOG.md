@@ -2,6 +2,19 @@
 
 ---
 
+## [2.6.0] - 2026-12-11
+
+### ✨ 1v1 每轮全对局同步并排开打与可视化交互升级
+*   **动态扩展并行舞台，告别候场排队**（[server/duelEngine.js](server/duelEngine.js)）：新增 `MAX_DUEL_STAGES = 8`，`fillOpenStages` 根据每轮非轮空对局数动态扩展并行舞台数并将全轮对局一次性同步投入 `live`（如 12 人首轮 6 场全开、16 人满编 8 场全开，0 场候场等待）；放宽 `duel:assignStage` 支持 `1..8` 号台恢复。
+*   **全生命周期原地演进对局卡片**（[src/features/duel/DuelStageCard.tsx](src/features/duel/DuelStageCard.tsx)）：重构每场对局卡片支持 `live / pending_confirm / completed / queued / bye` 全态原地展示（完赛后不再消失变空台，直接展示最终比分、胜方 `WIN` 标识、分差倍率及「改分」/「撤销重打」快捷按钮），并内置赛前单挑期望胜率对比可视化条与点击选手名联动追踪轨迹交互。
+*   **响应式并排画布与多维控制台**（[src/features/duel/DuelPage.tsx](src/features/duel/DuelPage.tsx)）：新增本轮实时完成进度条、`全部 / 进行中 / 待确认 / 已完赛` 状态筛选胶囊、多战绩池筛选胶囊（`1-0 池 / 0-1 池`）、一键高亮「我的对局」以及「并排网格（1~4 列自适应） / 单行横排（零页面溢出横向画布）」视图切换。
+*   **瑞士轮池子图双向联动与导览统一**：点击池子图或赛场卡片任意选手均双向同步高亮；池子图 `详情` 区新增当前轮任意对局卡片滚动聚焦（`定位至 STAGE X / 本场卡片`），移除常驻空候场队列面板并统一全站导航文案。
+
+### 🧪 测试与报告更新
+*   同步更新 [tests/duelEngine.test.js](tests/duelEngine.test.js)、[tests/server.integration.test.js](tests/server.integration.test.js) 与 [tests/e2e/duel_1v1_playwright.py](tests/e2e/duel_1v1_playwright.py)，新增 8 人/16 人全员同步开打、单行横排零溢出、原地改分及战绩池筛选等全覆盖用例；更新 `docs/screenshots/` 1v1 预览图。
+
+---
+
 ## [2.5.1] - 2026-12-11
 
 ### 📝 文档更新

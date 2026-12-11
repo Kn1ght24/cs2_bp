@@ -73,27 +73,23 @@ export function DuelMatchesPanel({
 
   return (
     <div className="space-y-4">
-      {/* Queued Matches */}
-      <div className="esports-panel rounded-2xl overflow-hidden">
-        <div className="flex items-center justify-between border-b border-white/8 bg-[#141720] px-4 py-3">
-          <div className="flex items-center gap-2">
-            <Clock size={15} weight="bold" className="text-sky-400" />
-            <h3 className="font-display text-sm font-bold text-white">
-              第 {currentRound} 轮候场队列 ({queuedMatches.length})
-            </h3>
-          </div>
-          <span className="font-mono-num text-[10px] text-slate-400">
-            空台自动防冲突顺位补入
-          </span>
-        </div>
-
-        <div className="p-3.5 space-y-2">
-          {queuedMatches.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/10 py-5 text-center text-xs text-slate-500">
-              当前轮次无候场对局（全部已上台或完赛）
+      {/* Paused Matches (only visible when host manually paused matches) */}
+      {queuedMatches.length > 0 ? (
+        <div className="esports-panel rounded-2xl overflow-hidden">
+          <div className="flex items-center justify-between border-b border-white/8 bg-[#141720] px-4 py-3">
+            <div className="flex items-center gap-2">
+              <Clock size={15} weight="bold" className="text-sky-400" />
+              <h3 className="font-display text-sm font-bold text-white">
+                第 {currentRound} 轮暂停对局 ({queuedMatches.length})
+              </h3>
             </div>
-          ) : (
-            queuedMatches.map((m, idx) => {
+            <span className="font-mono-num text-[10px] text-slate-400">
+              可随时恢复同步进行
+            </span>
+          </div>
+
+          <div className="p-3.5 space-y-2">
+            {queuedMatches.map((m, idx) => {
               const p1 = participantById.get(m.p1Id);
               const p2 = m.p2Id ? participantById.get(m.p2Id) : null;
               const hasConflict =
@@ -119,7 +115,7 @@ export function DuelMatchesPanel({
 
                   {isHost && openStageNums.length > 0 && !hasConflict && !completed ? (
                     <div className="flex items-center gap-1">
-                      {openStageNums.map((st) => (
+                      {openStageNums.slice(0, 3).map((st) => (
                         <button
                           key={st}
                           type="button"
@@ -129,17 +125,17 @@ export function DuelMatchesPanel({
                           className="inline-flex items-center gap-1 rounded border border-[#ff5500]/45 bg-[#ff5500]/12 px-2 py-0.5 text-[10px] font-bold text-[#ff884d] hover:bg-[#ff5500] hover:text-white cursor-pointer"
                         >
                           <Play size={10} weight="fill" />
-                          <span>上台 {st}</span>
+                          <span>恢复 {st} 号台</span>
                         </button>
                       ))}
                     </div>
                   ) : null}
                 </div>
               );
-            })
-          )}
+            })}
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {/* Completed / Bye Matches */}
       <div className="esports-panel rounded-2xl overflow-hidden">

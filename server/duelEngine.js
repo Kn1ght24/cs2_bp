@@ -2,7 +2,8 @@ const crypto = require('crypto');
 const { sanitizeText, clampElo } = require('./security');
 
 const MAX_PLAYERS_1V1 = 16;
-const DUEL_STAGE_COUNT = 3;
+const MAX_DUEL_STAGES = Math.floor(MAX_PLAYERS_1V1 / 2);
+const DUEL_STAGE_COUNT = MAX_DUEL_STAGES;
 const DUEL_MAX_ROUNDS = 7;
 const DUEL_START_RATING = 1000;
 
@@ -593,11 +594,19 @@ function recomputeDuelMetrics(state) {
 }
 
 /**
- * 扫描当前未占用舞台与活跃选手，从当前轮队列自动装填无冲突对局至空舞台。
+ * 动态计算当前轮所需舞台上限，并将本轮全部无冲突非轮空对局一次性同步投入进行中。
  */
 function fillOpenStages(duel) {
-  const stageCount = duel.config?.stageCount || DUEL_STAGE_COUNT;
   const currentRoundMatches = duel.matches.filter((m) => m.round === duel.currentRound);
+  const roundPairCount = currentRoundMatches.filter((m) => m.p1Id && m.p2Id).length;
+  const maxAssigned = currentRoundMatches.reduce(
+    (max, m) => (Number.isInteger(m.stage) && m.stage > max ? m.stage : max),
+    0
+  );
+  const stageCount = Math.min(MAX_DUEL_STAGES, Math.max(roundPairCount, maxAssigned, 1));
+  if (duel.config && typeof duel.config === 'object') {
+    duel.config.stageCount = stageCount;
+  }
 
   const occupiedStages = new Set();
   const busyPlayers = new Set();
@@ -927,7 +936,7 @@ function applyDuelAction(state, actorUserId, type, safePayload = {}, helpers = {
           autoRounds: Boolean(duel.config.autoRounds),
           seedingMode: duel.config.seedingMode === 'random' ? 'random' : 'elo',
           allowPlayerReport: Boolean(duel.config.allowPlayerReport),
-          stageCount: DUEL_STAGE_COUNT,
+          stageCount: Math.max(1, Math.min(MAX_DUEL_STAGES, Math.floor(state.players.length / 2))),
           startRating: DUEL_START_RATING
         },
         currentRound: 0,
@@ -1201,7 +1210,7 @@ function applyDuelAction(state, actorUserId, type, safePayload = {}, helpers = {
       state.version += 1;
       return {
         ok: true,
-        notice: `已撤销 ${getParticipantName(duel, match.p1Id)} vs ${getParticipantName(duel, match.p2Id)} 的赛果并重新排入本轮`
+        notice: `已撤销 ${getParticipantName(duel, match.p1Id)} vs ${getParticipantName(duel, match.p2Id)} 的赛果并重新开放本场录分`
       };
     }
 
@@ -1210,10 +1219,10 @@ function applyDuelAction(state, actorUserId, type, safePayload = {}, helpers = {
       const match = duel.matches.find((m) => m.id === String(safePayload.matchId || ''));
       const stage = Number.parseInt(String(safePayload.stage || ''), 10);
       if (!match || match.round !== duel.currentRound || match.status !== 'queued') {
-        return { ok: false, message: '仅当前轮候场队列中的对局可上台' };
+        return { ok: false, message: '仅当前轮暂停/待开打队列中的对局可上台' };
       }
-      if (![1, 2, 3].includes(stage)) {
-        return { ok: false, message: '舞台编号须为 1、2 或 3' };
+      if (!Number.isInteger(stage) || stage < 1 || stage > MAX_DUEL_STAGES) {
+        return { ok: false, message: `舞台编号须为 1~${MAX_DUEL_STAGES}` };
       }
 
       const stageBusy = duel.matches.some(
@@ -1242,6 +1251,9 @@ function applyDuelAction(state, actorUserId, type, safePayload = {}, helpers = {
       match.stage = stage;
       match.status = 'live';
       if (!match.startedAt) match.startedAt = Date.now();
+      if (duel.config && stage > (duel.config.stageCount || 0)) {
+        duel.config.stageCount = stage;
+      }
       duel.lastActivityAt = Date.now();
       state.version += 1;
       return { ok: true };
@@ -1255,7 +1267,7 @@ function applyDuelAction(state, actorUserId, type, safePayload = {}, helpers = {
         match.round !== duel.currentRound ||
         (match.status !== 'live' && match.status !== 'pending_confirm')
       ) {
-        return { ok: false, message: '仅进行中的舞台对局可撤回候场队列' };
+        return { ok: false, message: '仅进行中的舞台对局可撤回暂停态' };
       }
 
       match.status = 'queued';
@@ -1292,11 +1304,14 @@ function applyDuelAction(state, actorUserId, type, safePayload = {}, helpers = {
       }
 
       generateSwissRoundMatches(state);
+      const liveCount = duel.matches.filter(
+        (m) => m.round === duel.currentRound && (m.status === 'live' || m.status === 'pending_confirm')
+      ).length;
       state.phase = 'duel';
       state.version += 1;
       return {
         ok: true,
-        notice: `第 ${duel.currentRound} 轮瑞士轮对阵已生成，三舞台已自动补满！`
+        notice: `第 ${duel.currentRound} 轮瑞士轮对阵已生成，本轮全部 ${liveCount} 场对局已同步开打！`
       };
     }
 
@@ -1319,7 +1334,7 @@ function applyDuelAction(state, actorUserId, type, safePayload = {}, helpers = {
       duel.lastActivityAt = Date.now();
       state.phase = 'duel';
       state.version += 1;
-      return { ok: true, notice: '已返回三舞台排位赛阶段' };
+      return { ok: true, notice: '已返回 1v1 瑞士轮赛场阶段' };
     }
 
     case 'duel:withdrawPlayer': {
@@ -1430,8 +1445,15 @@ function buildPublicDuelState(state, onlineSet = new Set()) {
   const duel = ensureDuelState(state);
   const { standings, awards, pickemLeaderboard, swissPools } = recomputeDuelMetrics(state);
 
-  const stageCount = duel.config?.stageCount || DUEL_STAGE_COUNT;
   const currentRoundMatches = duel.matches.filter((m) => m.round === duel.currentRound);
+  const roundPairCount = currentRoundMatches.filter((m) => m.p1Id && m.p2Id).length;
+  const maxAssignedStage = currentRoundMatches.reduce(
+    (max, m) => (Number.isInteger(m.stage) && m.stage > max ? m.stage : max),
+    0
+  );
+  const stageCount = duel.started
+    ? Math.min(MAX_DUEL_STAGES, Math.max(1, roundPairCount, maxAssignedStage))
+    : Math.min(MAX_DUEL_STAGES, Math.max(1, Math.floor((state.players?.length || 0) / 2)));
   const currentRoundDone =
     duel.started &&
     currentRoundMatches.length > 0 &&
@@ -1448,9 +1470,10 @@ function buildPublicDuelState(state, onlineSet = new Set()) {
 
   const stages = [];
   for (let st = 1; st <= stageCount; st += 1) {
-    const liveMatch = currentRoundMatches.find(
-      (m) => (m.status === 'live' || m.status === 'pending_confirm') && m.stage === st
-    );
+    const liveMatch =
+      currentRoundMatches.find(
+        (m) => (m.status === 'live' || m.status === 'pending_confirm') && m.stage === st
+      ) || currentRoundMatches.find((m) => m.status === 'completed' && m.stage === st);
     stages.push({
       stage: st,
       matchId: liveMatch ? liveMatch.id : null
@@ -1522,6 +1545,7 @@ function buildPublicDuelState(state, onlineSet = new Set()) {
 
 module.exports = {
   MAX_PLAYERS_1V1,
+  MAX_DUEL_STAGES,
   DUEL_STAGE_COUNT,
   DUEL_MAX_ROUNDS,
   DUEL_START_RATING,

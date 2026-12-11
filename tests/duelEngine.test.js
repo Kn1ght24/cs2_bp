@@ -76,7 +76,7 @@ test('1v1 赛制支持 2~16 人弹性参赛与 6 槽位观众席，且超过 10 
   assert.equal(applyAction(state, 'u_host', 'room:updateMeta', { seriesFormat: 'BO3' }).ok, true);
 });
 
-test('三舞台并行自动调度与无冲突顺位补入（8 人 4 场首轮：3 台开打 + 1 场候场）', () => {
+test('每轮全对局同步并排开打（8 人 4 场全 live、16 人 8 场全 live）、暂停恢复与撤销重打', () => {
   const state = createDuelRoomWithPlayers(8);
   assert.equal(
     applyAction(state, 'u_host', 'duel:updateConfig', {
@@ -95,6 +95,7 @@ test('三舞台并行自动调度与无冲突顺位补入（8 人 4 场首轮：
   assert.equal(pub.duel.config.fixedMapName, undefined);
   assert.equal(pub.duel.config.ruleNote, 'MR35 (先拿35分)');
   assert.equal(pub.duel.config.startRating, 1000);
+  assert.equal(pub.duel.config.stageCount, 4);
   assert.equal(pub.duel.currentRound, 1);
   assert.equal(pub.duel.matches.length, 4);
 
@@ -108,11 +109,15 @@ test('三舞台并行自动调度与无冲突顺位补入（8 人 4 场首轮：
   assert.equal(pub.duel.swissPools.rounds[0].buckets[0].key, '0-0');
   assert.equal(pub.duel.swissPools.rounds[0].buckets[0].matchIds.length, 4);
 
-  // 3 座舞台应全部处于 live，第 4 场在 queued，且所有 live 选手互不重叠
+  // 8 人首轮 4 场对局应全部同步进入 live（0 场候场），且舞台 1..4 互不重叠、选手互不重叠
   const liveMatches = pub.duel.matches.filter((m) => m.status === 'live');
   const queuedMatches = pub.duel.matches.filter((m) => m.status === 'queued');
-  assert.equal(liveMatches.length, 3);
-  assert.equal(queuedMatches.length, 1);
+  assert.equal(liveMatches.length, 4);
+  assert.equal(queuedMatches.length, 0);
+  assert.deepEqual(
+    liveMatches.map((m) => m.stage).sort((a, b) => a - b),
+    [1, 2, 3, 4]
+  );
 
   const livePlayers = new Set();
   for (const m of liveMatches) {
@@ -131,7 +136,22 @@ test('三舞台并行自动调度与无冲突顺位补入（8 人 4 场首轮：
   const seatLocked = applyAction(state, 'u_2', 'seat:switch', { target: 'spectator' });
   assert.equal(seatLocked.ok, false);
 
-  // 舞台 2 完赛后（MR35 比分 35:18），第 4 场候场对局应自动顶入 STAGE 2
+  // 房主可将第 4 台临时暂停并再恢复派上 4 号台（支持 1..8 动态舞台编号）
+  const stage4Match = liveMatches.find((m) => m.stage === 4);
+  assert.ok(stage4Match);
+  assert.equal(
+    applyAction(state, 'u_host', 'duel:unassignStage', { matchId: stage4Match.id }).ok,
+    true
+  );
+  assert.equal(state.duel.matches.find((m) => m.id === stage4Match.id).status, 'queued');
+  assert.equal(
+    applyAction(state, 'u_host', 'duel:assignStage', { matchId: stage4Match.id, stage: 4 }).ok,
+    true
+  );
+  assert.equal(state.duel.matches.find((m) => m.id === stage4Match.id).status, 'live');
+  assert.equal(state.duel.matches.find((m) => m.id === stage4Match.id).stage, 4);
+
+  // 舞台 2 完赛后（MR35 比分 35:18），其余 3 场仍保持 live；撤销后舞台 2 立即重新回到 live
   const stage2Match = liveMatches.find((m) => m.stage === 2);
   assert.ok(stage2Match);
   const submitRes = applyAction(state, 'u_host', 'duel:submitScore', {
@@ -142,9 +162,24 @@ test('三舞台并行自动调度与无冲突顺位补入（8 人 4 场首轮：
   assert.equal(submitRes.ok, true);
 
   pub = getPublicState(state, ['u_host']);
-  const promoted = pub.duel.matches.find((m) => m.id === queuedMatches[0].id);
-  assert.equal(promoted.status, 'live');
-  assert.equal(promoted.stage, 2);
+  assert.equal(pub.duel.matches.filter((m) => m.status === 'completed').length, 1);
+  assert.equal(pub.duel.matches.filter((m) => m.status === 'live').length, 3);
+
+  assert.equal(
+    applyAction(state, 'u_host', 'duel:revertMatch', { matchId: stage2Match.id }).ok,
+    true
+  );
+  pub = getPublicState(state, ['u_host']);
+  assert.equal(pub.duel.matches.find((m) => m.id === stage2Match.id).status, 'live');
+  assert.equal(pub.duel.matches.filter((m) => m.status === 'live').length, 4);
+
+  // 额外校验 16 人满编开赛时 8 场全部同步开打（stageCount = 8, queued = 0）
+  const full16 = createDuelRoomWithPlayers(16);
+  assert.equal(applyAction(full16, 'u_host', 'duel:start').ok, true);
+  const pub16 = getPublicState(full16, ['u_host']);
+  assert.equal(pub16.duel.config.stageCount, 8);
+  assert.equal(pub16.duel.matches.filter((m) => m.status === 'live').length, 8);
+  assert.equal(pub16.duel.matches.filter((m) => m.status === 'queued').length, 0);
 });
 
 test('统一 1000 起步 + 5E 种子排序、MR35 分差倍率、瑞士轮分池与爆冷零和重算', () => {

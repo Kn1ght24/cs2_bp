@@ -605,7 +605,7 @@ test('地图 BP 服务端倒计时超时自动执行 BAN/PICK 与选边、暂停
   assert.equal(afterAutoSide.veto.picks[0].side === 'CT' || afterAutoSide.veto.picks[0].side === 'T', true);
 });
 
-test('1v1 单挑排位赛三舞台并行、自助报分确认、舞台押注与全局房间接口集成验证', async (t) => {
+test('1v1 单挑排位赛全对局同步并行、自助报分确认、舞台押注与全局房间接口集成验证', async (t) => {
   const adminKey = 'test_duel_admin_key_1234567890';
   const appCtx = createApp({
     nodeEnv: 'test',
@@ -671,7 +671,7 @@ test('1v1 单挑排位赛三舞台并行、自助报分确认、舞台押注与�
   assert.equal(soloSummary.seriesFormat, '1V1');
   assert.equal(soloSummary.maxPlayers, 16);
 
-  // 配置 MR35 规则并开赛，验证统一起始 1000 分、5E 种子与三舞台并行
+  // 配置 MR35 规则并开赛，验证统一起始 1000 分、5E 种子与全部 4 场同步并行
   assert.equal(
     (await hostSock.emitAction('duel:updateConfig', {
       ruleNote: 'MR35 (先拿35分)',
@@ -684,32 +684,17 @@ test('1v1 单挑排位赛三舞台并行、自助报分确认、舞台押注与�
 
   let duelState = await p2Sock.waitForState((s) => s.phase === 'duel' && s.duel.started);
   assert.equal(duelState.duel.config.startRating, 1000);
+  assert.equal(duelState.duel.config.stageCount, 4);
   assert.equal(duelState.duel.swissPools.rounds.length, 1);
   assert.equal(duelState.duel.swissPools.rounds[0].buckets[0].key, '0-0');
   const liveMatches = duelState.duel.matches.filter((m) => m.status === 'live');
-  assert.equal(liveMatches.length, 3);
-  assert.equal(duelState.duel.matches.filter((m) => m.status === 'queued').length, 1);
+  assert.equal(liveMatches.length, 4);
+  assert.equal(duelState.duel.matches.filter((m) => m.status === 'queued').length, 0);
 
   const p2PlayerId = duelState.players.find((p) => p.name === 'SoloRival').id;
-  let p2Match = duelState.duel.matches.find((m) => m.p1Id === p2PlayerId || m.p2Id === p2PlayerId);
+  const p2Match = duelState.duel.matches.find((m) => m.p1Id === p2PlayerId || m.p2Id === p2PlayerId);
   assert.ok(p2Match);
-
-  // 若 SoloRival 首轮排在第 4 场候场，先打完舞台 1 让其自动补位上台
-  if (p2Match.status === 'queued') {
-    const firstStageMatch = liveMatches.find((m) => m.stage === 1) || liveMatches[0];
-    assert.equal(
-      (await hostSock.emitAction('duel:submitScore', {
-        matchId: firstStageMatch.id,
-        score1: 35,
-        score2: 20
-      })).ok,
-      true
-    );
-    duelState = await p2Sock.waitForState(
-      (s) => s.duel.matches.find((m) => m.id === p2Match.id)?.status === 'live'
-    );
-    p2Match = duelState.duel.matches.find((m) => m.id === p2Match.id);
-  }
+  assert.equal(p2Match.status, 'live');
 
   // 验证另一场进行中对局上 p2Sock 可押注，且对自己所在场次禁止押注
   const otherLive = duelState.duel.matches.find(

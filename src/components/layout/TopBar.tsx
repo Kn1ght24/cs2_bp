@@ -77,7 +77,7 @@ export function TopBar() {
     ? [
         { id: 'login', code: '01', label: '进入房间' },
         { id: 'lobby', code: '02', label: '单挑大厅' },
-        { id: 'duel', code: '03', label: '三舞台排位' },
+        { id: 'duel', code: '03', label: '瑞士轮赛场' },
         { id: 'summary', code: '04', label: '赛果总览' }
       ]
     : NAV_TABS;

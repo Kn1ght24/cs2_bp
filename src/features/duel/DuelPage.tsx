@@ -1,19 +1,27 @@
 import { useState } from 'react';
 import {
   ArrowRight,
+  Columns,
+  Crosshair,
   FlagCheckered,
+  Funnel,
   Lightning,
   PlusCircle,
-  Trophy
+  SquaresFour,
+  Trophy,
+  X
 } from '@phosphor-icons/react';
 import { canManageRoom } from '../../constants/game';
 import { useMatchStore } from '../../store/useMatchStore';
-import type { DuelMatch, DuelParticipant, DuelStanding } from '../../types/match';
+import type { DuelParticipant, DuelStanding } from '../../types/match';
 import { DuelMatchesPanel } from './DuelMatchesPanel';
 import { DuelPickemCard } from './DuelPickemCard';
 import { DuelStageCard } from './DuelStageCard';
 import { DuelStandingsTable } from './DuelStandingsTable';
 import { DuelSwissPoolDiagram } from './DuelSwissPoolDiagram';
+
+type StatusFilter = 'all' | 'live' | 'pending' | 'completed';
+type LayoutMode = 'grid' | 'row';
 
 export function DuelPage() {
   const serverState = useMatchStore((s) => s.serverState);
@@ -21,20 +29,14 @@ export function DuelPage() {
   const isAdmin = useMatchStore((s) => s.isAdmin);
   const sendAction = useMatchStore((s) => s.sendAction);
   const openModal = useMatchStore((s) => s.openModal);
-  const [focusedStage, setFocusedStage] = useState<number | null>(null);
+
+  const [focusedMatchId, setFocusedMatchId] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [poolFilter, setPoolFilter] = useState<string>('all');
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>('grid');
+  const [trackedPlayerId, setTrackedPlayerId] = useState<string>('');
 
   if (!serverState) return null;
-
-  const handleFocusStage = (stageNum: number) => {
-    setFocusedStage(stageNum);
-    const el = document.getElementById(`duel-stage-${stageNum}`);
-    if (el && typeof el.scrollIntoView === 'function') {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-    window.setTimeout(() => {
-      setFocusedStage((prev) => (prev === stageNum ? null : prev));
-    }, 1800);
-  };
 
   const isHost = canManageRoom(serverState, userId, isAdmin);
   const duel = serverState.duel;
@@ -47,28 +49,88 @@ export function DuelPage() {
   const standingById = new Map<string, DuelStanding>(
     duel.standings.map((st) => [st.playerId, st])
   );
-  const matchById = new Map<string, DuelMatch>(duel.matches.map((m) => [m.id, m]));
 
-  const currentRoundMatches = duel.matches.filter((m) => m.round === duel.currentRound);
-  const queuedMatches = currentRoundMatches
-    .filter((m) => m.status === 'queued')
-    .sort((a, b) => a.orderInRound - b.orderInRound);
+  const handleToggleTrack = (playerId: string) => {
+    setTrackedPlayerId((prev) => (prev === playerId ? '' : playerId));
+  };
+
+  const handleFocusMatch = (matchId: string) => {
+    setStatusFilter('all');
+    setPoolFilter('all');
+    setFocusedMatchId(matchId);
+    window.setTimeout(() => {
+      const el = document.getElementById(`duel-match-${matchId}`);
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+      }
+    }, 40);
+    window.setTimeout(() => {
+      setFocusedMatchId((prev) => (prev === matchId ? null : prev));
+    }, 1800);
+  };
+
+  const currentRoundMatches = duel.matches
+    .filter((m) => m.round === duel.currentRound)
+    .sort((a, b) => {
+      const aBye = a.status === 'bye' ? 1 : 0;
+      const bBye = b.status === 'bye' ? 1 : 0;
+      if (aBye !== bBye) return aBye - bBye;
+      return (a.orderInRound || 0) - (b.orderInRound || 0);
+    });
 
   const busyPlayerIds = new Set<string>();
-  const openStageNums: number[] = [];
-  for (const slot of duel.stages) {
-    const m = slot.matchId ? matchById.get(slot.matchId) || null : null;
-    if (m && (m.status === 'live' || m.status === 'pending_confirm')) {
+  const occupiedStages = new Set<number>();
+  for (const m of currentRoundMatches) {
+    if (m.status === 'live' || m.status === 'pending_confirm') {
+      if (m.stage) occupiedStages.add(m.stage);
       busyPlayerIds.add(m.p1Id);
       if (m.p2Id) busyPlayerIds.add(m.p2Id);
-    } else {
-      openStageNums.push(slot.stage);
     }
   }
 
-  const completedInRound = currentRoundMatches.filter(
-    (m) => m.status === 'completed' || m.status === 'bye'
-  ).length;
+  const maxStageNum = Math.max(duel.config.stageCount || 1, currentRoundMatches.length, 1);
+  const openStageNums: number[] = [];
+  for (let st = 1; st <= maxStageNum; st += 1) {
+    if (!occupiedStages.has(st)) openStageNums.push(st);
+  }
+
+  const liveCount = currentRoundMatches.filter((m) => m.status === 'live').length;
+  const pendingCount = currentRoundMatches.filter((m) => m.status === 'pending_confirm').length;
+  const completedCount = currentRoundMatches.filter((m) => m.status === 'completed').length;
+  const byeCount = currentRoundMatches.filter((m) => m.status === 'bye').length;
+  const pausedCount = currentRoundMatches.filter((m) => m.status === 'queued').length;
+  const doneTotal = completedCount + byeCount;
+  const totalCount = currentRoundMatches.length;
+
+  const uniquePools = [...new Set(currentRoundMatches.map((m) => m.poolKey || '0-0'))];
+
+  const visibleMatches = currentRoundMatches.filter((m) => {
+    if (statusFilter === 'live' && m.status !== 'live') return false;
+    if (statusFilter === 'pending' && m.status !== 'pending_confirm') return false;
+    if (statusFilter === 'completed' && m.status !== 'completed' && m.status !== 'bye') {
+      return false;
+    }
+    if (poolFilter !== 'all' && (m.poolKey || '0-0') !== poolFilter) return false;
+    return true;
+  });
+
+  const myCurrentMatch = myPlayerId
+    ? currentRoundMatches.find((m) => m.p1Id === myPlayerId || m.p2Id === myPlayerId) || null
+    : null;
+
+  const trackedParticipant = trackedPlayerId ? participantById.get(trackedPlayerId) || null : null;
+
+  const gridColsClass =
+    visibleMatches.length <= 1
+      ? 'grid-cols-1 max-w-2xl mx-auto'
+      : visibleMatches.length === 2
+      ? 'grid-cols-1 md:grid-cols-2'
+      : visibleMatches.length === 4
+      ? 'grid-cols-1 md:grid-cols-2 xl:grid-cols-4'
+      : visibleMatches.length >= 7
+      ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-4'
+      : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3';
+
   const activePlayersCount = duel.participants.filter((p) => !p.withdrawn).length;
   const canExtendRound =
     duel.started &&
@@ -79,13 +141,13 @@ export function DuelPage() {
     duel.currentRound < 7;
 
   return (
-    <section className="mx-auto max-w-[1400px] px-4 py-5 sm:px-6 space-y-5">
+    <section className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6 space-y-5">
       {/* Duel Top Banner */}
       <div className="esports-panel rounded-2xl border-t-2 border-t-[#ff5500] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono-num rounded bg-[#ff5500]/20 px-2 py-0.5 text-[11px] font-bold text-[#ff884d]">
-              1V1 SOLO RANKED // 三舞台瑞士轮
+              1V1 SOLO RANKED // 全场同步瑞士轮
             </span>
             <span className="font-mono-num rounded border border-emerald-400/35 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
               {duel.config.ruleNote}
@@ -98,7 +160,7 @@ export function DuelPage() {
           <h2 className="font-display text-lg font-bold text-white sm:text-xl">
             第 {duel.currentRound} / {duel.config.totalRounds} 轮
             <span className="font-mono-num ml-2.5 text-sm font-semibold text-slate-400">
-              本轮进度 {completedInRound}/{currentRoundMatches.length} 场 ·{' '}
+              本轮全部 {totalCount} 场同步进行 · 进度 {doneTotal}/{totalCount} 场 ·{' '}
               {duel.config.allowPlayerReport ? '已开启选手自助报分' : '仅房主/裁判录分'}
             </span>
           </h2>
@@ -162,28 +224,242 @@ export function DuelPage() {
         </div>
       </div>
 
-      {/* 3 Parallel Stages Grid */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        {duel.stages.map((slot) => {
-          const match = slot.matchId ? matchById.get(slot.matchId) || null : null;
-          return (
-            <DuelStageCard
-              key={slot.stage}
-              stageNum={slot.stage}
-              state={serverState}
-              match={match}
-              queuedMatches={queuedMatches}
-              busyPlayerIds={busyPlayerIds}
-              standingById={standingById}
-              participantById={participantById}
-              myPlayerId={myPlayerId}
-              userId={userId}
-              isHost={isHost}
-              highlighted={focusedStage === slot.stage}
-            />
-          );
-        })}
+      {/* Round Progress & Interactive Arena Controls */}
+      <div
+        className="esports-panel rounded-2xl p-3.5 sm:px-5 space-y-3"
+        data-testid="duel-arena-controls"
+      >
+        <div className="space-y-1.5">
+          <div className="font-mono-num flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2 text-slate-300">
+              <span className="font-bold text-white">
+                第 {duel.currentRound} 轮完赛进度：{doneTotal}/{totalCount}
+              </span>
+              <span className="rounded border border-emerald-400/30 bg-emerald-500/12 px-1.5 py-0.2 text-[10px] text-emerald-300">
+                进行中 {liveCount}
+              </span>
+              {pendingCount > 0 ? (
+                <span className="rounded border border-amber-400/35 bg-amber-500/15 px-1.5 py-0.2 text-[10px] text-amber-200">
+                  待确认 {pendingCount}
+                </span>
+              ) : null}
+              <span className="rounded border border-white/10 bg-white/5 px-1.5 py-0.2 text-[10px] text-slate-300">
+                已完赛 {completedCount}
+              </span>
+              {byeCount > 0 ? (
+                <span className="rounded border border-white/10 bg-white/5 px-1.5 py-0.2 text-[10px] text-slate-300">
+                  轮空 {byeCount}
+                </span>
+              ) : null}
+              {pausedCount > 0 ? (
+                <span className="rounded border border-white/10 bg-white/5 px-1.5 py-0.2 text-[10px] text-slate-400">
+                  暂停 {pausedCount}
+                </span>
+              ) : null}
+            </div>
+
+            {trackedParticipant ? (
+              <div className="flex items-center gap-1.5">
+                <span className="rounded border border-[#ff5500]/50 bg-[#ff5500]/15 px-2 py-0.5 text-[10px] font-bold text-[#ff884d]">
+                  正在高亮：{trackedParticipant.name}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setTrackedPlayerId('')}
+                  className="inline-flex items-center gap-0.5 rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-white/15 hover:text-white cursor-pointer"
+                >
+                  <X size={10} weight="bold" />
+                  <span>取消高亮</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
+
+          <progress
+            max={Math.max(1, totalCount)}
+            value={doneTotal}
+            aria-label={`第 ${duel.currentRound} 轮完赛进度`}
+            className="elo-balance-progress block"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-white/8 pt-2.5">
+          {/* Status & Pool Filters */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              className="inline-flex flex-wrap items-center rounded-lg border border-white/12 bg-[#0d0f15] p-0.5"
+              role="group"
+              aria-label="对局状态筛选"
+            >
+              {(
+                [
+                  { id: 'all', label: `全部 (${totalCount})` },
+                  { id: 'live', label: `进行中 (${liveCount})` },
+                  { id: 'pending', label: `待确认 (${pendingCount})` },
+                  { id: 'completed', label: `已完赛 (${doneTotal})` }
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setStatusFilter(item.id)}
+                  className={`font-mono-num rounded-md px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                    statusFilter === item.id
+                      ? 'bg-[#ff5500] text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            {uniquePools.length >= 2 ? (
+              <div
+                className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-white/12 bg-[#0d0f15] p-0.5"
+                role="group"
+                aria-label="战绩池筛选"
+              >
+                <span className="inline-flex items-center gap-1 pl-1.5 pr-0.5 text-[10px] text-slate-500">
+                  <Funnel size={11} />
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPoolFilter('all')}
+                  className={`font-mono-num rounded-md px-2 py-1 text-[11px] font-bold transition cursor-pointer ${
+                    poolFilter === 'all'
+                      ? 'bg-sky-500 text-slate-950'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  全部池
+                </button>
+                {uniquePools.map((pk) => (
+                  <button
+                    key={pk}
+                    type="button"
+                    onClick={() => setPoolFilter(pk)}
+                    className={`font-mono-num rounded-md px-2 py-1 text-[11px] font-bold transition cursor-pointer ${
+                      poolFilter === pk
+                        ? 'bg-sky-500 text-slate-950'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {pk} 池
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            {myCurrentMatch ? (
+              <button
+                type="button"
+                onClick={() => handleFocusMatch(myCurrentMatch.id)}
+                className="font-mono-num inline-flex items-center gap-1 rounded-lg border border-[#ff5500]/50 bg-[#ff5500]/15 px-2.5 py-1.5 text-[11px] font-bold text-[#ff884d] transition hover:bg-[#ff5500] hover:text-white cursor-pointer"
+              >
+                <Crosshair size={12} weight="bold" />
+                <span>我的对局</span>
+              </button>
+            ) : null}
+          </div>
+
+          {/* Side-by-Side Layout Mode Toggle */}
+          <div
+            className="inline-flex items-center rounded-lg border border-white/12 bg-[#0d0f15] p-0.5"
+            role="group"
+            aria-label="并排铺开布局模式"
+          >
+            <button
+              type="button"
+              onClick={() => setLayoutMode('grid')}
+              className={`font-mono-num inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                layoutMode === 'grid'
+                  ? 'bg-[#ff5500] text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <SquaresFour size={13} weight="bold" />
+              <span>并排网格</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLayoutMode('row')}
+              className={`font-mono-num inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                layoutMode === 'row'
+                  ? 'bg-[#ff5500] text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Columns size={13} weight="bold" />
+              <span>单行横排</span>
+            </button>
+          </div>
+        </div>
       </div>
+
+      {/* All-Round Matches Parallel Side-by-Side Arena */}
+      {visibleMatches.length === 0 ? (
+        <div className="esports-panel rounded-2xl border border-dashed border-white/12 p-8 text-center text-sm text-slate-400">
+          当前筛选条件下暂无匹配对局，请点击上方「全部」或「全部池」重置筛选。
+        </div>
+      ) : layoutMode === 'row' ? (
+        <div className="overflow-hidden">
+          <div
+            className="flex flex-nowrap gap-4 overflow-x-auto pb-2 snap-x"
+            data-testid="duel-arena-row"
+          >
+            {visibleMatches.map((m, idx) => {
+              const hitTrack =
+                !trackedPlayerId || m.p1Id === trackedPlayerId || m.p2Id === trackedPlayerId;
+              return (
+                <DuelStageCard
+                  key={m.id}
+                  stageNum={m.stage ?? idx + 1}
+                  state={serverState}
+                  match={m}
+                  openStageNums={openStageNums}
+                  standingById={standingById}
+                  participantById={participantById}
+                  myPlayerId={myPlayerId}
+                  userId={userId}
+                  isHost={isHost}
+                  highlighted={focusedMatchId === m.id}
+                  dimmed={Boolean(trackedPlayerId && !hitTrack)}
+                  trackedPlayerId={trackedPlayerId}
+                  onTrackPlayer={handleToggleTrack}
+                  layoutMode="row"
+                />
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <div className={`grid gap-4 ${gridColsClass}`} data-testid="duel-arena-grid">
+          {visibleMatches.map((m, idx) => {
+            const hitTrack =
+              !trackedPlayerId || m.p1Id === trackedPlayerId || m.p2Id === trackedPlayerId;
+            return (
+              <DuelStageCard
+                key={m.id}
+                stageNum={m.stage ?? idx + 1}
+                state={serverState}
+                match={m}
+                openStageNums={openStageNums}
+                standingById={standingById}
+                participantById={participantById}
+                myPlayerId={myPlayerId}
+                userId={userId}
+                isHost={isHost}
+                highlighted={focusedMatchId === m.id}
+                dimmed={Boolean(trackedPlayerId && !hitTrack)}
+                trackedPlayerId={trackedPlayerId}
+                onTrackPlayer={handleToggleTrack}
+                layoutMode="grid"
+              />
+            );
+          })}
+        </div>
+      )}
 
       {/* Interactive Swiss Pool Diagram */}
       <DuelSwissPoolDiagram
@@ -192,10 +468,12 @@ export function DuelPage() {
         isHost={isHost}
         openStageNums={openStageNums}
         busyPlayerIds={busyPlayerIds}
-        onFocusStage={handleFocusStage}
+        trackedPlayerId={trackedPlayerId}
+        onTrackPlayer={handleToggleTrack}
+        onFocusMatch={handleFocusMatch}
       />
 
-      {/* Standings + Queue & Results */}
+      {/* Standings + Results / Paused Controls */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
         <div className="xl:col-span-7">
           <DuelStandingsTable

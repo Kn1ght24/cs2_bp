@@ -23,7 +23,10 @@ interface DuelSwissPoolDiagramProps {
   isHost?: boolean;
   openStageNums?: number[];
   busyPlayerIds?: Set<string>;
+  trackedPlayerId?: string;
+  onTrackPlayer?: (playerId: string) => void;
   onFocusStage?: (stageNum: number) => void;
+  onFocusMatch?: (matchId: string) => void;
 }
 
 const BUCKET_TONE_STYLE: Record<DuelPoolTone, { border: string; badge: string }> = {
@@ -51,13 +54,28 @@ export function DuelSwissPoolDiagram({
   isHost = false,
   openStageNums = [],
   busyPlayerIds = new Set(),
-  onFocusStage
+  trackedPlayerId: controlledTrackedPlayerId,
+  onTrackPlayer,
+  onFocusStage,
+  onFocusMatch
 }: DuelSwissPoolDiagramProps) {
   const sendAction = useMatchStore((s) => s.sendAction);
 
   const [roundFilter, setRoundFilter] = useState<'all' | number>('all');
-  const [trackedPlayerId, setTrackedPlayerId] = useState<string>('');
+  const [internalTrackedPlayerId, setInternalTrackedPlayerId] = useState<string>('');
   const [expandedMatchId, setExpandedMatchId] = useState<string | null>(null);
+
+  const trackedPlayerId =
+    controlledTrackedPlayerId !== undefined ? controlledTrackedPlayerId : internalTrackedPlayerId;
+  const setTrackedPlayerId = (next: string) => {
+    if (onTrackPlayer) {
+      if (next !== trackedPlayerId) {
+        onTrackPlayer(next || trackedPlayerId);
+      }
+      return;
+    }
+    setInternalTrackedPlayerId(next);
+  };
 
   const participantById = new Map<string, DuelParticipant>(
     duel.participants.map((p) => [p.playerId, p])
@@ -89,7 +107,7 @@ export function DuelSwissPoolDiagram({
           const isP1 = m.p1Id === trackedPlayerId;
           const oppId = isP1 ? m.p2Id : m.p1Id;
           const oppName = oppId ? participantById.get(oppId)?.name || oppId : null;
-          let resultLabel = '候场待战';
+          let resultLabel = '已暂停';
           let toneClass = 'border-white/15 bg-white/5 text-slate-300';
           if (m.status === 'bye') {
             resultLabel = 'BYE 轮空 (+1胜)';
@@ -124,7 +142,11 @@ export function DuelSwissPoolDiagram({
     : [];
 
   const toggleTrackPlayer = (playerId: string) => {
-    setTrackedPlayerId((prev) => (prev === playerId ? '' : playerId));
+    if (onTrackPlayer) {
+      onTrackPlayer(playerId);
+      return;
+    }
+    setInternalTrackedPlayerId((prev) => (prev === playerId ? '' : playerId));
   };
 
   if (!duel.started || rounds.length === 0) return null;
@@ -462,7 +484,7 @@ export function DuelSwissPoolDiagram({
                                       </span>
                                     ) : m.status === 'queued' ? (
                                       <span className="font-mono-num rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-slate-400">
-                                        候场
+                                        暂停
                                       </span>
                                     ) : m.status === 'completed' ? (
                                       <span className="font-mono-num rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
@@ -500,9 +522,23 @@ export function DuelSwissPoolDiagram({
                                     </div>
 
                                     <div className="flex flex-wrap items-center gap-1.5">
-                                      {(m.status === 'live' || m.status === 'pending_confirm') &&
-                                      m.stage &&
-                                      onFocusStage ? (
+                                      {m.round === duel.currentRound && onFocusMatch ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => onFocusMatch(m.id)}
+                                          className="inline-flex items-center gap-1 rounded border border-[#ff5500]/50 bg-[#ff5500]/18 px-2 py-0.5 text-[10px] font-bold text-[#ff884d] hover:bg-[#ff5500] hover:text-white cursor-pointer"
+                                        >
+                                          <Crosshair size={11} weight="bold" />
+                                          <span>
+                                            {(m.status === 'live' || m.status === 'pending_confirm') &&
+                                            m.stage
+                                              ? `定位至 STAGE ${m.stage}`
+                                              : '定位至本场卡片'}
+                                          </span>
+                                        </button>
+                                      ) : (m.status === 'live' || m.status === 'pending_confirm') &&
+                                        m.stage &&
+                                        onFocusStage ? (
                                         <button
                                           type="button"
                                           onClick={() => onFocusStage(m.stage!)}

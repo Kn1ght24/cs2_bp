@@ -160,9 +160,7 @@ def enter_room(page, base_url: str, room_id: str, password: str, nickname: str, 
 
 
 def stage_card_locator(page, stage_num: int):
-    return page.locator("div.esports-panel").filter(
-        has=page.locator("span", has_text=re.compile(rf"^STAGE {stage_num}$"))
-    ).first
+    return page.locator(f'[data-testid="duel-match-card"][data-stage="{stage_num}"]').first
 
 
 def submit_stage_score_as_host(page, stage_num: int, s1: int, s2: int):
@@ -188,25 +186,53 @@ def measure_responsive(page, out_dir: Path):
             r"""() => {
               const docEl = document.documentElement;
               const overflowX = docEl.scrollWidth - window.innerWidth;
-              const stageBadges = Array.from(document.querySelectorAll('span'))
-                .filter(el => /^STAGE [123]$/.test((el.textContent || '').trim()));
-              const boxes = stageBadges.map(el => {
-                const card = el.closest('.esports-panel');
-                const rect = card ? card.getBoundingClientRect() : el.getBoundingClientRect();
-                return { stage: el.textContent.trim(), x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.width) };
+              const cards = Array.from(document.querySelectorAll('[data-testid="duel-match-card"]'));
+              const boxes = cards.map(card => {
+                const rect = card.getBoundingClientRect();
+                const stage = card.getAttribute('data-stage') || '';
+                return { stage: stage ? `STAGE ${stage}` : 'BYE', x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.width) };
               });
               return { innerWidth: window.innerWidth, scrollWidth: docEl.scrollWidth, overflowX, stageBoxes: boxes };
             }"""
         )
         results[label] = metrics
         assert metrics["overflowX"] <= 2, f"{label} 存在横向溢出: {metrics}"
+        assert len(metrics["stageBoxes"]) == 6, f"{label} 12人首轮应同步铺开6张对局卡片: {metrics['stageBoxes']}"
 
         if label == "desktop_1440":
             ys = [b["y"] for b in metrics["stageBoxes"]]
-            assert len(ys) == 3 and (max(ys) - min(ys) <= 8), f"桌面端 3 舞台应水平并排: {metrics['stageBoxes']}"
+            assert (max(ys[:3]) - min(ys[:3]) <= 8) and (max(ys[3:6]) - min(ys[3:6]) <= 8), (
+                f"桌面端 6 场应 3x2 整齐并排铺开: {metrics['stageBoxes']}"
+            )
+            assert min(ys[3:6]) > max(ys[:3]) + 100, f"第二行应在第一行下方: {metrics['stageBoxes']}"
+
+            # 切换至「单行横排」模式验证 6 场一字水平铺开且页面整体零横向溢出
+            page.get_by_role("button", name="单行横排").click()
+            page.wait_for_timeout(200)
+            row_metrics = page.evaluate(
+                r"""() => {
+                  const docEl = document.documentElement;
+                  const overflowX = docEl.scrollWidth - window.innerWidth;
+                  const cards = Array.from(document.querySelectorAll('[data-testid="duel-match-card"]'));
+                  const boxes = cards.map(c => {
+                    const r = c.getBoundingClientRect();
+                    return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width) };
+                  });
+                  return { overflowX, boxes };
+                }"""
+            )
+            assert row_metrics["overflowX"] <= 2, f"单行横排模式不得撑破页面宽度: {row_metrics}"
+            row_ys = [b["y"] for b in row_metrics["boxes"]]
+            row_xs = [b["x"] for b in row_metrics["boxes"]]
+            assert len(row_ys) == 6 and (max(row_ys) - min(row_ys) <= 8), f"单行横排 6 场应在同一水平行: {row_metrics}"
+            assert row_xs == sorted(row_xs) and row_xs[-1] > row_xs[0] + 1000, f"单行横排 6 场应横向依次排列: {row_metrics}"
+            results["desktop_1440_row_mode"] = row_metrics
+            page.get_by_role("button", name="并排网格").click()
+            page.wait_for_timeout(200)
+
         if label == "mobile_390":
             ys = sorted(b["y"] for b in metrics["stageBoxes"])
-            assert len(ys) == 3 and ys[1] > ys[0] + 100 and ys[2] > ys[1] + 100, f"移动端 3 舞台应纵向单列堆叠: {metrics['stageBoxes']}"
+            assert all(ys[i + 1] > ys[i] + 100 for i in range(5)), f"移动端 6 场应纵向单列堆叠: {metrics['stageBoxes']}"
             page.screenshot(path=str(out_dir / "05_duel_mobile_390.png"), full_page=True)
 
     page.set_viewport_size({"width": 1440, "height": 900})
@@ -269,13 +295,13 @@ def run_e2e(base_url: str, out_dir: Path):
 
             # Host 切换至 1V1 单挑，确认已移除固定地图并默认采用 MR35 规则与 1000 起步
             host_page.get_by_role("button", name="1V1 单挑", exact=True).click()
-            host_page.locator("text=SOLO ARENA // MR35 三舞台免 BP").wait_for(state="visible", timeout=8000)
+            host_page.locator("text=SOLO ARENA // MR35 全场同步免 BP").wait_for(state="visible", timeout=8000)
             assert host_page.locator("#duel-fixed-map").count() == 0, "已移除固定地图选择"
 
             # 验证顶栏精简为 4 步（无 5EPL 选人 / 地图 BP）
             nav_text = host_page.locator("header nav").inner_text()
             assert "5EPL 选人" not in nav_text and "地图 BP" not in nav_text, f"1V1 顶栏不应含 5v5 步骤: {nav_text}"
-            assert "单挑大厅" in nav_text and "三舞台排位" in nav_text
+            assert "单挑大厅" in nav_text and "瑞士轮赛场" in nav_text
 
             # 校验默认单局规则为 MR35 (先拿35分)
             expect(host_page.locator("#duel-rule-note")).to_have_value("MR35 (先拿35分)", timeout=8000)
@@ -326,38 +352,25 @@ def run_e2e(base_url: str, out_dir: Path):
             report["scenarios"]["A_lobby_ready"] = "PASS"
 
             # ----------------------------------------------------------
-            # 场景 B：开赛进入三舞台并行、响应式断点、上台音效 & 标题闪烁
+            # 场景 B：开赛进入全对局同步并排赛场、响应式断点、上台音效 & 标题闪烁
             # ----------------------------------------------------------
             host_page.get_by_role("button", name=re.compile(r"确定人数并开启 1v1 排位 \(12 人\)")).click()
             for pg in (host_page, pb_page, pc_page, spec_page):
-                pg.locator("text=1V1 SOLO RANKED // 三舞台瑞士轮").wait_for(state="visible", timeout=10000)
+                pg.locator("text=1V1 SOLO RANKED // 全场同步瑞士轮").wait_for(state="visible", timeout=10000)
 
-            # 检查三断点响应式
+            # 检查三断点响应式与单行横排模式
             report["responsive"] = measure_responsive(host_page, out_dir)
             host_page.screenshot(path=str(out_dir / "02_duel_3stages_live.png"), full_page=True)
 
-            # 查找目前正在台上的非房主真实玩家（PlayerB 或 PlayerC），若都不在前 3 台则先打完 STAGE 1 验证自动补位
-            def find_active_non_host():
-                for key, pg in (("playerB", pb_page), ("playerC", pc_page)):
-                    if pg.locator("div.esports-panel").filter(has_text="你的对战").count() > 0:
-                        return key, pg
-                return None, None
-
-            # 验证 1v1 页面展示统一 1000 起始分与 5E 种子标识
+            # 验证 1v1 页面展示统一 1000 起始分、全轮 6 场同步进行与 0-0 战绩池
             host_page.locator("text=起始排位分 1000（5E ELO 作种子排序）").wait_for(state="visible", timeout=5000)
+            host_page.locator("text=本轮全部 6 场同步进行").wait_for(state="visible", timeout=5000)
             host_page.get_by_test_id("swiss-pool-diagram").locator("text=0-0 池").first.wait_for(state="visible", timeout=5000)
 
-            active_key, active_pg = find_active_non_host()
-            auto_promoted_verified = False
-            for _ in range(3):
-                if active_pg is not None:
-                    break
-                submit_stage_score_as_host(host_page, 1, 35, 22)
-                host_page.wait_for_timeout(500)
-                auto_promoted_verified = True
-                active_key, active_pg = find_active_non_host()
-
-            assert active_pg is not None, "PlayerB 和 PlayerC 均未能上台对战"
+            # 12 人首轮 6 场全部同步开打，PlayerB 和 PlayerC 开赛瞬间均已在台上（无需候场补位）
+            assert pb_page.locator('[data-testid="duel-match-card"]').filter(has_text="你的对战").count() == 1
+            assert pc_page.locator('[data-testid="duel-match-card"]').filter(has_text="你的对战").count() == 1
+            active_key, active_pg = "playerC", pc_page
 
             # 等待 2.3 秒验证标题交替闪烁（alertTitle <-> DEFAULT_TITLE）及上台音效
             active_pg.wait_for_timeout(2300)
@@ -377,11 +390,11 @@ def run_e2e(base_url: str, out_dir: Path):
             report["scenarios"]["B_3stages_responsive_alerts"] = "PASS"
 
             # ----------------------------------------------------------
-            # 场景 C：Spectator 舞台押注 + 选手自助报分 + 预估倍率 + 异议退回 + 确认与零和校验
+            # 场景 C：Spectator 舞台押注 + 选手自助报分 + 预估倍率 + 异议退回 + 确认与原地改分
             # ----------------------------------------------------------
-            my_card = active_pg.locator("div.esports-panel").filter(has_text="你的对战").first
-            stage_badge_text = my_card.locator("span", has_text=re.compile(r"^STAGE [123]$")).first.inner_text().strip()
-            active_stage_num = int(stage_badge_text.replace("STAGE ", ""))
+            my_card = active_pg.locator('[data-testid="duel-match-card"]').filter(has_text="你的对战").first
+            active_stage_num = int(my_card.get_attribute("data-stage") or "0")
+            assert 1 <= active_stage_num <= 6, f"异常的舞台编号: {active_stage_num}"
 
             # Spectator 在同一舞台押注 P1
             spec_card = stage_card_locator(spec_page, active_stage_num)
@@ -422,37 +435,52 @@ def run_e2e(base_url: str, out_dir: Path):
             else:
                 host_card.get_by_role("button", name="批准生效").click()
 
-            host_page.wait_for_timeout(500)
+            # 校验完赛后卡片原地保留并演进为「已完赛」态，支持房主原地「改分」重算
+            expect(host_card).to_have_attribute("data-match-status", "completed", timeout=8000)
+            host_card.locator("text=35 : 21").wait_for(state="visible", timeout=5000)
+            host_card.get_by_role("button", name="改分", exact=True).click()
+            edit_inputs = host_card.locator('input[type="number"]')
+            edit_inputs.nth(0).fill("35")
+            edit_inputs.nth(1).fill("20")
+            host_card.get_by_role("button", name="保存重算").click()
+            host_card.locator("text=35 : 20").wait_for(state="visible", timeout=5000)
+
+            host_page.wait_for_timeout(300)
             report["scenarios"]["C_self_report_bet_margin"] = "PASS"
 
             # ----------------------------------------------------------
-            # 场景 D：完成第 1 轮其余对局（含大比分与 FF 判负）-> 第 2 轮 -> 结榜与真实文件导出
+            # 场景 D：完成第 1 轮其余 5 场对局（含大比分与 FF 判负）-> 筛选/池联动 -> 第 2 轮 -> 结榜与导出
             # ----------------------------------------------------------
-            # 打完第 1 轮所有剩余对局，其中让 1 场使用「判 ... 胜」弃权判负 FF
             used_ff = False
+            score_seq = [(35, 10), (35, 31), (35, 19), (35, 27), (35, 15)]
+            seq_idx = 0
             for _ in range(10):
                 next_round_btn = host_page.get_by_role("button", name=re.compile(r"^生成第 2 轮对阵"))
                 if next_round_btn.count() > 0 and next_round_btn.is_visible():
                     break
-                acted = False
-                for st in (1, 2, 3):
-                    card = stage_card_locator(host_page, st)
-                    if card.locator("text=舞台空闲待命").count() > 0:
-                        continue
-                    if not used_ff and card.get_by_role("button", name=re.compile(r"^判 .+ 胜$")).count() > 0:
-                        card.get_by_role("button", name=re.compile(r"^判 .+ 胜$")).first.click()
-                        used_ff = True
-                        acted = True
-                        break
-                    if card.get_by_role("button", name="确认赛果").count() > 0:
-                        submit_stage_score_as_host(host_page, st, 35, 10 if not auto_promoted_verified else 31)
-                        auto_promoted_verified = True
-                        acted = True
-                        break
-                assert acted, "第 1 轮未结束但无可操作舞台"
+                live_cards = host_page.locator('[data-testid="duel-match-card"][data-match-status="live"]')
+                assert live_cards.count() > 0, "第 1 轮未结束但无可操作进行中对局"
+                target_card = live_cards.first
+                st_num = int(target_card.get_attribute("data-stage") or "0")
+                if not used_ff and target_card.get_by_role("button", name=re.compile(r"^判 .+ 胜$")).count() > 0:
+                    target_card.get_by_role("button", name=re.compile(r"^判 .+ 胜$")).first.click()
+                    used_ff = True
+                else:
+                    s1_val, s2_val = score_seq[seq_idx % len(score_seq)]
+                    seq_idx += 1
+                    submit_stage_score_as_host(host_page, st_num, s1_val, s2_val)
                 host_page.wait_for_timeout(300)
 
             assert used_ff, "应至少触发一次弃权判负 (FF) 校验"
+
+            # 校验状态筛选胶囊（已完赛 6 / 进行中 0 / 全部 6）
+            controls = host_page.get_by_test_id("duel-arena-controls")
+            controls.get_by_role("button", name=re.compile(r"^已完赛")).click()
+            assert host_page.locator('[data-testid="duel-match-card"]').count() == 6
+            controls.get_by_role("button", name=re.compile(r"^进行中")).click()
+            assert host_page.locator('[data-testid="duel-match-card"]').count() == 0
+            controls.get_by_role("button", name=re.compile(r"^全部")).click()
+            assert host_page.locator('[data-testid="duel-match-card"]').count() == 6
 
             # 校验实时榜单零和净涨跌之和为 0
             standings_deltas = host_page.evaluate(
@@ -471,9 +499,15 @@ def run_e2e(base_url: str, out_dir: Path):
             assert len(standings_deltas) == 12, f"排位榜应包含 12 名选手: {standings_deltas}"
             assert sum(standings_deltas) == 0, f"全员单挑排位分净变动之和须严格零和(0)，实测: {standings_deltas}"
 
-            # 推进至第 2 轮：校验瑞士轮战绩池图同时出现 1-0 池与 0-1 池，再打完 2 场并测试交互式轨迹追踪与详情展开
+            # 推进至第 2 轮：校验 6 场全部直接同步 live，并校验 1-0/0-1 战绩池筛选胶囊与池子图双向联动
             host_page.get_by_role("button", name=re.compile(r"^生成第 2 轮对阵")).click()
             host_page.locator("text=第 2 / 4 轮").first.wait_for(state="visible", timeout=8000)
+            assert host_page.locator('[data-testid="duel-match-card"][data-match-status="live"]').count() == 6
+
+            controls.get_by_role("button", name="1-0 池", exact=True).click()
+            assert host_page.locator('[data-testid="duel-match-card"]').count() == 3
+            controls.get_by_role("button", name="全部池", exact=True).click()
+            assert host_page.locator('[data-testid="duel-match-card"]').count() == 6
 
             pool_diag = host_page.get_by_test_id("swiss-pool-diagram")
             pool_diag.locator("text=1-0 池").first.wait_for(state="visible", timeout=5000)
@@ -484,12 +518,14 @@ def run_e2e(base_url: str, out_dir: Path):
             submit_stage_score_as_host(host_page, 2, 35, 14)
             host_page.wait_for_timeout(300)
 
-            # 交互测试瑞士轮池子图：点击追踪 Ace_Sniper -> 校验路线时间轴 -> 点击展开详情 -> 切轮次筛选再恢复
+            # 交互测试瑞士轮池子图与上方并排赛场双向联动：点击追踪 Ace_Sniper -> 校验路线时间轴与上方高亮条 -> 定位卡片 -> 清除
             pool_diag.get_by_role("button", name=re.compile(r"^Ace_Sniper")).first.click()
             host_page.get_by_test_id("swiss-tracked-timeline").wait_for(state="visible", timeout=5000)
             assert "晋级路线时间轴" in host_page.get_by_test_id("swiss-tracked-timeline").inner_text()
+            controls.locator("text=正在高亮：Ace_Sniper").wait_for(state="visible", timeout=5000)
             pool_diag.get_by_role("button", name="详情").first.click()
             pool_diag.locator("text=战绩池：").first.wait_for(state="visible", timeout=5000)
+            controls.get_by_role("button", name="取消高亮").click()
             pool_diag.get_by_role("button", name="第 1 轮", exact=True).click()
             pool_diag.get_by_role("button", name="全部轮次", exact=True).click()
 
@@ -516,6 +552,7 @@ def run_e2e(base_url: str, out_dir: Path):
             assert exported["seriesFormat"] == "1V1"
             assert exported["completed"] is True
             assert exported["config"]["startRating"] == 1000
+            assert exported["config"]["stageCount"] == 6
             assert "fixedMapName" not in exported["config"]
             assert len(exported["standings"]) == 12
             assert exported["standings"][0]["startRating"] == 1000

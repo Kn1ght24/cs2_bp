@@ -100,3 +100,10 @@
 * **单局规则切换为 `MR35 (先拿35分)`**：`DUEL_PRESET_RULES` 更新为以 `MR35 (先拿35分)` 为首选并调整三舞台输入框占位符至 `35`。
 * **统一 `1000` 起始排位分 + 5E ELO 种子排序**：`DUEL_START_RATING = 1000` 作为全员同起跑线起始单挑分；开赛时锁定 5E ELO 至 `seedElo` 与 `seedRank`（1..N）专用于首轮折半交叉与并列破局；「爆冷之王」新增无实时分差时回退按 5E 种子分差逆袭的判定规则。
 * **可视化可交互瑞士轮战绩池图**：引擎 `recomputeDuelMetrics` 构建每轮战绩分池（含 `poolKey`、`crossPool`、`poolTone` 及 `swissPools: { rounds, currentBuckets }`），前端由 `DuelSwissPoolDiagram.tsx` 在三舞台实时界面与赛果总览页渲染交互式分池、跨轮晋级轨迹追踪与舞台一键定位。
+
+---
+
+## 7. v2.6.0 每轮全对局同步并排开打与交互升级
+* **动态全同步并发引擎**：`MAX_DUEL_STAGES = 8`，每轮非轮空对局一次性全部进入 `live` 同步开打（消除常驻候场队列）；`duel:assignStage` 支持 `1..8` 号台恢复，`duel:unassignStage` 作为单场临时暂停控制。
+* **全生命周期对局卡片（`DuelStageCard.tsx`）**：每张卡片绑定本轮一条真实对局或 `BYE`，支持 `live / pending_confirm / completed / queued / bye` 原地状态演进；新增赛前期望胜率可视化条、点击选手名双向高亮追踪及已完赛卡片内「改分」/「撤销重打」即时操作。
+* **全场并排交互控制台（`DuelPage.tsx`）**：集成轮次进度条、状态筛选（`全部 / 进行中 / 待确认 / 已完赛`）、战绩池筛选、`我的对局` 定位及「并排网格 / 单行横排」双视图模式，并与 `DuelSwissPoolDiagram` 实现双向选手高亮与平滑滚动卡片定位。

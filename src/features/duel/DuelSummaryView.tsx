@@ -113,7 +113,7 @@ export function DuelSummaryView({ state, userId, isHost }: DuelSummaryViewProps)
                 className="font-display inline-flex items-center gap-1.5 rounded-xl border border-sky-400/45 bg-sky-500/12 px-3.5 py-2 text-xs font-bold text-sky-200 transition hover:bg-sky-500/25 cursor-pointer"
               >
                 <ArrowLeft size={14} weight="bold" />
-                <span>返回舞台继续/改判</span>
+                <span>返回赛场继续/改判</span>
               </button>
 
               <button

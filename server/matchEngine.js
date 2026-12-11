@@ -1470,7 +1470,7 @@ function applyAction(state, actorUserId, type, payload = {}, options = {}) {
         return { ok: true, sideEffects: { stopTimer: true } };
       }
       if (targetPhase === 'duel') {
-        if (!isDuelMode) return { ok: false, message: '仅 1V1 单挑排位赛制可进入三舞台阶段' };
+        if (!isDuelMode) return { ok: false, message: '仅 1V1 单挑排位赛制可进入单挑赛场阶段' };
         if (!state.duel?.started) {
           return applyDuelAction(state, actorUserId, 'duel:start', safePayload, {
             isAdmin,

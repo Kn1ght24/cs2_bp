@@ -16,14 +16,14 @@ export function DuelPickemCard({ leaders }: DuelPickemCardProps) {
           </h3>
         </div>
         <span className="font-mono-num text-[10px] text-slate-400">
-          候场选手与观战席可实时押注
+          他台选手与观战席可实时押注
         </span>
       </div>
 
       <div className="p-3.5">
         {leaders.length === 0 ? (
           <div className="rounded-xl border border-dashed border-white/10 py-4 text-center text-xs text-slate-500">
-            暂无人参与舞台押注，观战与候场成员可在上方舞台卡片直接点击支持选手
+            暂无人参与舞台押注，观战席与非本场选手可在上方并排对局卡片直接点击支持选手
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">

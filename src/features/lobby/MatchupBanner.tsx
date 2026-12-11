@@ -341,7 +341,7 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono-num inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-[#ff884d]">
                 <Crosshair size={13} weight="bold" />
-                <span>SOLO ARENA // MR35 三舞台免 BP</span>
+                <span>SOLO ARENA // MR35 全场同步免 BP</span>
               </span>
               <span className="font-mono-num text-[10px] text-slate-400">
                 无需地图 BP · 直接开打
@@ -512,7 +512,7 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
                 RATING // 统一起跑线算分
               </div>
               <p className="text-xs leading-relaxed text-slate-300">
-                三舞台并行开打并自动展示每轮{' '}
+                每轮所有对局同步并排开打，实时联动{' '}
                 <strong className="text-white">瑞士轮战绩池图</strong>；每次录分后依据
                 <strong className="text-emerald-300">分差倍率</strong>
                 全自动实时结算排位分涨跌。
@@ -532,7 +532,7 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
               <Play size={14} weight="fill" />
               <span>
                 {duel.started
-                  ? '进入三舞台单挑面板'
+                  ? '进入 1v1 瑞士轮赛场'
                   : isHost
                   ? ready
                     ? unreadyCount > 0

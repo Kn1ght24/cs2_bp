@@ -375,7 +375,7 @@ export function buildDuelReportText(s: PublicRoomState): string {
           `  ${poolTag} ${p1} vs ${p2} -> ${
             m.status === 'live' || m.status === 'pending_confirm'
               ? `STAGE ${m.stage ?? '-'} 进行中`
-              : '候场待战'
+              : '待开打 / 已暂停'
           }`
         );
       }
