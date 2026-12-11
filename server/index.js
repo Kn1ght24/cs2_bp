@@ -27,6 +27,8 @@ const {
 } = require('./security');
 
 const {
+  ALL_CS2_MAPS,
+  getSeriesConfig,
   getDraftPool,
   getUserRoleInRoom,
   createRoomState,
@@ -95,6 +97,7 @@ function createApp(options = {}) {
   const maxRooms = options.maxRooms || 200;
   const maxConnectionsPerRoom = options.maxConnectionsPerRoom || 30;
   const roomIdleTtlMs = options.roomIdleTtlMs || 2 * 60 * 60 * 1000;
+  const timerTickMs = options.timerTickMs || 1000;
 
   const app = express();
   app.disable('x-powered-by');
@@ -206,10 +209,11 @@ function createApp(options = {}) {
       clearInterval(record.draftTimer);
       record.draftTimer = null;
     }
-    record.state.draft.timerRunning = false;
+    if (record.state?.draft) record.state.draft.timerRunning = false;
+    if (record.state?.veto) record.state.veto.timerRunning = false;
   }
 
-  function startRoomTimer(roomId, record) {
+  function startDraftTimer(roomId, record) {
     clearRoomTimer(record);
     record.state.draft.timerRunning = true;
     record.draftTimer = setInterval(() => {
@@ -253,11 +257,93 @@ function createApp(options = {}) {
         }
       } else {
         io.to(roomId).emit('room:tick', {
+          scope: 'draft',
           timerSec: draft.timerSec,
           timerRunning: true
         });
       }
-    }, 1000);
+    }, timerTickMs);
+  }
+
+  function startVetoTimer(roomId, record) {
+    clearRoomTimer(record);
+    record.state.veto.timerRunning = true;
+    record.draftTimer = setInterval(() => {
+      if (!rooms.has(roomId)) {
+        clearRoomTimer(record);
+        return;
+      }
+      const { veto, phase, adminControl } = record.state;
+      if (!veto.started || veto.completed || phase !== 'veto' || adminControl?.frozen) {
+        clearRoomTimer(record);
+        record.state.version += 1;
+        broadcastState(roomId, record);
+        return;
+      }
+
+      veto.timerSec -= 1;
+      if (veto.timerSec <= 0) {
+        if (veto.awaitingSide) {
+          const pending = veto.awaitingSide;
+          const autoSide = crypto.randomInt(0, 2) === 0 ? 'CT' : 'T';
+          const res = applyAction(
+            record.state,
+            null,
+            'veto:side',
+            { side: autoSide },
+            { force: true }
+          );
+          if (!res.ok || record.state.veto.completed) {
+            clearRoomTimer(record);
+          }
+          record.lastActiveAt = Date.now();
+          broadcastState(roomId, record);
+          io.to(roomId).emit('room:notice', {
+            message: `超时自动选边：MAP ${pending.mapNum} 选择 ${autoSide}`,
+            type: 'warn'
+          });
+          return;
+        }
+
+        const cfg = getSeriesConfig(record.state);
+        const step = cfg.steps[veto.stepIndex];
+        const used = new Set([
+          ...veto.bans.map((b) => b.mapId),
+          ...veto.picks.map((p) => p.mapId)
+        ]);
+        const available = record.state.activeMapIds.filter((id) => !used.has(id));
+        if (step && available.length) {
+          const autoMapId = available[crypto.randomInt(0, available.length)];
+          const mapDesc = ALL_CS2_MAPS.find((m) => m.id === autoMapId);
+          const res = applyAction(
+            record.state,
+            null,
+            'veto:map',
+            { mapId: autoMapId },
+            { force: true }
+          );
+          if (!res.ok || record.state.veto.completed) {
+            clearRoomTimer(record);
+          }
+          record.lastActiveAt = Date.now();
+          broadcastState(roomId, record);
+          io.to(roomId).emit('room:notice', {
+            message: `超时自动 ${step.type}：${mapDesc ? mapDesc.name : autoMapId}`,
+            type: 'warn'
+          });
+        } else {
+          clearRoomTimer(record);
+          record.state.version += 1;
+          broadcastState(roomId, record);
+        }
+      } else {
+        io.to(roomId).emit('room:tick', {
+          scope: 'veto',
+          timerSec: veto.timerSec,
+          timerRunning: true
+        });
+      }
+    }, timerTickMs);
   }
 
   const gcIntervalMs = Math.min(60000, Math.max(5000, Math.floor(roomIdleTtlMs / 4)));
@@ -648,7 +734,9 @@ function createApp(options = {}) {
           userId,
           nickname: cleanNick,
           avatarColor: cleanColor,
-          avatarUrl: cleanAvatar
+          avatarUrl: cleanAvatar,
+          elo: body.elo,
+          role: body.role
         },
         isAdmin: isAdminSession,
         joinAsReferee
@@ -701,15 +789,20 @@ function createApp(options = {}) {
         }
       }
 
-      joinOrReconnectUser(record.state, {
+      const joinRes = joinOrReconnectUser(record.state, {
         userId,
         nickname: cleanNick,
         avatarColor: cleanColor,
         avatarUrl: cleanAvatar,
+        elo: body.elo,
+        role: body.role,
         isAdmin: isAdminSession,
         joinAsReferee,
         targetPlayerId
       });
+      if (joinRes && joinRes.ok === false) {
+        return res.status(403).json({ ok: false, message: joinRes.message || '当前房间已满员' });
+      }
       record.lastActiveAt = Date.now();
     }
 
@@ -860,7 +953,32 @@ function createApp(options = {}) {
         if (liveRecord.state.draft.timerRunning) {
           clearRoomTimer(liveRecord);
         } else {
-          startRoomTimer(roomId, liveRecord);
+          startDraftTimer(roomId, liveRecord);
+        }
+        liveRecord.state.version += 1;
+        liveRecord.lastActiveAt = Date.now();
+        broadcastState(roomId, liveRecord);
+        return reply({ ok: true, stateVersion: liveRecord.state.version });
+      }
+
+      if (msg.type === 'veto:timerToggle') {
+        if (!socketIsAdmin && liveRecord.state.hostUserId !== userId) {
+          return reply({ ok: false, message: '仅房主或管理员可控制 BP 倒计时' });
+        }
+        if (
+          !liveRecord.state.veto.started ||
+          liveRecord.state.veto.completed ||
+          liveRecord.state.phase !== 'veto'
+        ) {
+          return reply({ ok: false, message: '当前不在进行中的地图 BP 阶段' });
+        }
+        if (!liveRecord.state.veto.timerRunning && liveRecord.state.adminControl?.frozen) {
+          return reply({ ok: false, message: '裁判已冻结比赛流程，请先解除冻结再开启倒计时' });
+        }
+        if (liveRecord.state.veto.timerRunning) {
+          clearRoomTimer(liveRecord);
+        } else {
+          startVetoTimer(roomId, liveRecord);
         }
         liveRecord.state.version += 1;
         liveRecord.lastActiveAt = Date.now();
@@ -875,7 +993,17 @@ function createApp(options = {}) {
         return reply({ ok: false, message: res.message });
       }
 
-      if (res.sideEffects?.stopTimer || (liveRecord.draftTimer && !liveRecord.state.draft.timerRunning)) {
+      if (res.sideEffects?.stopTimer) {
+        clearRoomTimer(liveRecord);
+      } else if (res.sideEffects?.startTimer === 'veto' || res.sideEffects?.resumeVetoTimer) {
+        if (!liveRecord.state.adminControl?.frozen && !liveRecord.state.veto.completed) {
+          startVetoTimer(roomId, liveRecord);
+        }
+      } else if (
+        liveRecord.draftTimer &&
+        !liveRecord.state.draft.timerRunning &&
+        !liveRecord.state.veto.timerRunning
+      ) {
         clearRoomTimer(liveRecord);
       }
 

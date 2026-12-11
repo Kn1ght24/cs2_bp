@@ -1,4 +1,4 @@
-import { BO5_VETO_STEPS, canActAsTeam, canManageRoom, getVetoTeam } from '../../constants/game';
+import { canActAsTeam, canManageRoom, getVetoSteps, getVetoTeam } from '../../constants/game';
 import { useMatchStore } from '../../store/useMatchStore';
 import { PickemPanel } from '../summary/PickemPanel';
 import { MapPillarCard } from './MapPillarCard';
@@ -13,7 +13,8 @@ export function VetoPage() {
   if (!serverState) return null;
 
   const isHost = canManageRoom(serverState, userId, isAdmin);
-  const currStep = BO5_VETO_STEPS[serverState.veto.stepIndex] || null;
+  const steps = getVetoSteps(serverState);
+  const currStep = steps[serverState.veto.stepIndex] || null;
   const activeTeam = currStep ? getVetoTeam(serverState, currStep.team) : null;
   const canActCurr = Boolean(activeTeam && canActAsTeam(serverState, userId, activeTeam, isAdmin));
 

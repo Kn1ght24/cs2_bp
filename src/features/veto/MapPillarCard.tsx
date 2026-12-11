@@ -1,7 +1,8 @@
 import {
-  BO5_VETO_STEPS,
+  getDeciderMapNum,
   getMapVetoStatus,
   getTeamName,
+  getVetoSteps,
   resolvePickSides
 } from '../../constants/game';
 import { getMapMeta } from '../../constants/maps';
@@ -29,7 +30,8 @@ export function MapPillarCard({
   const mapName = meta?.name || mapId.toUpperCase();
   const mapCn = meta?.cn || '';
   const accentClass = meta?.accentClass || 'map-accent-de_mirage';
-  const currStep = BO5_VETO_STEPS[state.veto.stepIndex] || null;
+  const currStep = getVetoSteps(state)[state.veto.stepIndex] || null;
+  const deciderMapNum = getDeciderMapNum(state);
   const pending = state.veto.awaitingSide;
 
   const vetoStatus = getMapVetoStatus(state, mapId);
@@ -100,7 +102,7 @@ export function MapPillarCard({
           </span>
         ) : vetoStatus.status === 'DECIDER' ? (
           <span className="font-display rounded bg-[#ff5500] px-2 py-0.5 text-[10px] font-bold text-white">
-            MAP 5 · DECIDER
+            MAP {deciderMapNum} · DECIDER
           </span>
         ) : (
           <span className="font-mono-num text-[10px] font-medium text-slate-400">{mapId}</span>

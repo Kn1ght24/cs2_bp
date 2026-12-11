@@ -26,7 +26,7 @@ export function MapPoolModal({ onClose }: MapPoolModalProps) {
       return;
     }
     if (selectedIds.length >= 7) {
-      pushToast('BO5 需保持 7 张地图', 'warn');
+      pushToast('BP 地图池需保持 7 张地图', 'warn');
       return;
     }
     setSelectedIds((prev) => [...prev, mapId]);
@@ -53,7 +53,7 @@ export function MapPoolModal({ onClose }: MapPoolModalProps) {
   return (
     <ModalShell
       title={`ACTIVE DUTY MAP POOL (${selectedIds.length}/7)`}
-      subtitle="从 11 张地图中精选正好 7 张用于 BO5 地图 BP"
+      subtitle="从 11 张地图中精选正好 7 张用于 BO3 / BO5 地图 BP"
       wide
       onClose={onClose}
       footer={

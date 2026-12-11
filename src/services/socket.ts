@@ -1,5 +1,5 @@
 import { io, type Socket } from 'socket.io-client';
-import type { ActionAck, PublicRoomState, ToastType } from '../types/match';
+import type { ActionAck, PublicRoomState, TimerScope, ToastType } from '../types/match';
 
 export interface SocketCallbacks {
   onConnect: () => void;
@@ -8,7 +8,7 @@ export interface SocketCallbacks {
   onRoomFull: () => void;
   onReconnectAttempt: () => void;
   onState: (state: PublicRoomState) => void;
-  onTick: (tick: { timerSec: number; timerRunning: boolean }) => void;
+  onTick: (tick: { scope?: TimerScope; timerSec: number; timerRunning: boolean }) => void;
   onNotice: (notice: { message: string; type?: ToastType }) => void;
   onKicked: (payload: { reason: string; banned?: boolean }) => void;
 }
@@ -52,9 +52,10 @@ class MatchSocketClient {
       }
     });
 
-    socket.on('room:tick', (payload: { timerSec: number; timerRunning: boolean }) => {
+    socket.on('room:tick', (payload: { scope?: TimerScope; timerSec: number; timerRunning: boolean }) => {
       if (payload && typeof payload.timerSec === 'number') {
         callbacks.onTick({
+          scope: payload.scope === 'veto' ? 'veto' : 'draft',
           timerSec: payload.timerSec,
           timerRunning: Boolean(payload.timerRunning)
         });

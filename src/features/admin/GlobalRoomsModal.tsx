@@ -18,7 +18,7 @@ interface GlobalRoomsModalProps {
 const PHASE_LABEL: Record<string, string> = {
   lobby: '大厅准备',
   draft: '5EPL 选人',
-  veto: 'BO5 BP',
+  veto: '地图 BP',
   summary: '对阵总览'
 };
 

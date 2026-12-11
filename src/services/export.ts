@@ -4,8 +4,10 @@ import {
   computePickemStats,
   computeSeriesSummary,
   evaluatePickemVote,
+  getDeciderMapNum,
   getMapDescriptor,
   getPlayer,
+  getSeriesFormat,
   getTeamName,
   resolvePickSides
 } from '../constants/game';
@@ -35,6 +37,7 @@ export function buildMatchAnnouncement(s: PublicRoomState): string {
     return `MAP ${p.mapNum}: ${mapTitle} [${getTeamName(s, p.pickedBy)} PICK] | CT: ${ctTeamName} vs T: ${tTeamName}`;
   });
 
+  const deciderMapNum = getDeciderMapNum(s);
   if (s.veto.decider) {
     const dm = getMapDescriptor(s.veto.decider.mapId);
     let sideTxt = '拼刀决边';
@@ -44,7 +47,7 @@ export function buildMatchAnnouncement(s: PublicRoomState): string {
       sideTxt = `CT: ${getTeamName(s, 'B')} vs T: ${getTeamName(s, 'A')}`;
     }
     const dmTitle = dm ? `${dm.name} (${dm.cn})` : s.veto.decider.mapId;
-    mapLines.push(`MAP 5 (DECIDER): ${dmTitle} [${sideTxt}]`);
+    mapLines.push(`MAP ${deciderMapNum} (DECIDER): ${dmTitle} [${sideTxt}]`);
   }
 
   return [
@@ -67,9 +70,45 @@ export function buildMatchExportJson(s: PublicRoomState): string {
     return { name: p.name, elo: p.elo, role: p.role };
   };
 
+  const seriesFormat = getSeriesFormat(s);
+  const deciderMapNum = getDeciderMapNum(s);
+  const vetoPayload = {
+    format: seriesFormat,
+    bans: s.veto.bans.map((b) => {
+      const m = getMapDescriptor(b.mapId);
+      return { map: m ? m.name : b.mapId, by: getTeamName(s, b.by) };
+    }),
+    maps: [
+      ...s.veto.picks.map((p) => {
+        const m = getMapDescriptor(p.mapId);
+        const sides = resolvePickSides(p, s);
+        return {
+          mapNum: p.mapNum,
+          map: m ? m.name : p.mapId,
+          pickedBy: getTeamName(s, p.pickedBy),
+          sidePicker: getTeamName(s, p.sidePicker),
+          chosenSide: p.side,
+          ctTeam: sides.ctTeamName,
+          tTeam: sides.tTeamName
+        };
+      }),
+      ...(s.veto.decider
+        ? [
+            {
+              mapNum: deciderMapNum,
+              map: getMapDescriptor(s.veto.decider.mapId)?.name || s.veto.decider.mapId,
+              decider: true,
+              sideMode: s.veto.decider.sideMode
+            }
+          ]
+        : [])
+    ]
+  };
+
   const payload = {
     roomId: s.roomId,
     title: s.room.title,
+    seriesFormat,
     exportedAt: new Date().toISOString(),
     teams: {
       A: {
@@ -83,37 +122,8 @@ export function buildMatchExportJson(s: PublicRoomState): string {
         players: s.draft.teamB.map(sanitizeExportPlayer).filter(Boolean)
       }
     },
-    bo5Veto: {
-      bans: s.veto.bans.map((b) => {
-        const m = getMapDescriptor(b.mapId);
-        return { map: m ? m.name : b.mapId, by: getTeamName(s, b.by) };
-      }),
-      maps: [
-        ...s.veto.picks.map((p) => {
-          const m = getMapDescriptor(p.mapId);
-          const sides = resolvePickSides(p, s);
-          return {
-            mapNum: p.mapNum,
-            map: m ? m.name : p.mapId,
-            pickedBy: getTeamName(s, p.pickedBy),
-            sidePicker: getTeamName(s, p.sidePicker),
-            chosenSide: p.side,
-            ctTeam: sides.ctTeamName,
-            tTeam: sides.tTeamName
-          };
-        }),
-        ...(s.veto.decider
-          ? [
-              {
-                mapNum: 5,
-                map: getMapDescriptor(s.veto.decider.mapId)?.name || s.veto.decider.mapId,
-                decider: true,
-                sideMode: s.veto.decider.sideMode
-              }
-            ]
-          : [])
-      ]
-    }
+    veto: vetoPayload,
+    bo5Veto: vetoPayload
   };
 
   return JSON.stringify(payload, null, 2);

@@ -6,6 +6,7 @@ import type {
   PickemVote,
   Player,
   PublicRoomState,
+  SeriesFormat,
   TeamKey,
   UserRole,
   VetoAwaitingSide,
@@ -66,8 +67,15 @@ export const ROLES = [
   'FLEX 全能'
 ] as const;
 
+export const MAX_PLAYERS = 10;
+export const MAX_SPECTATORS = 6;
+
 export const DRAFT_SEQUENCE: readonly TeamKey[] = ['A', 'B', 'B', 'A', 'A', 'B', 'B', 'A'];
 export const PICKEM_SCORE_OPTIONS: readonly PickemScoreOption[] = ['3-0', '3-1', '3-2'];
+export const PICKEM_SCORE_OPTIONS_BY_FORMAT: Record<SeriesFormat, readonly PickemScoreOption[]> = {
+  BO3: ['2-0', '2-1'],
+  BO5: ['3-0', '3-1', '3-2']
+};
 
 export interface VetoStepConfig {
   index: number;
@@ -78,6 +86,15 @@ export interface VetoStepConfig {
   label: string;
 }
 
+export const BO3_VETO_STEPS: readonly VetoStepConfig[] = [
+  { index: 0, type: 'BAN', team: 'A', label: 'BAN 1' },
+  { index: 1, type: 'BAN', team: 'B', label: 'BAN 2' },
+  { index: 2, type: 'PICK', team: 'A', mapNum: 1, sidePicker: 'B', label: 'MAP 1' },
+  { index: 3, type: 'PICK', team: 'B', mapNum: 2, sidePicker: 'A', label: 'MAP 2' },
+  { index: 4, type: 'BAN', team: 'A', label: 'BAN 3' },
+  { index: 5, type: 'BAN', team: 'B', label: 'BAN 4' }
+];
+
 export const BO5_VETO_STEPS: readonly VetoStepConfig[] = [
   { index: 0, type: 'BAN', team: 'A', label: 'BAN 1' },
   { index: 1, type: 'BAN', team: 'B', label: 'BAN 2' },
@@ -86,6 +103,28 @@ export const BO5_VETO_STEPS: readonly VetoStepConfig[] = [
   { index: 4, type: 'PICK', team: 'A', mapNum: 3, sidePicker: 'B', label: 'MAP 3' },
   { index: 5, type: 'PICK', team: 'B', mapNum: 4, sidePicker: 'A', label: 'MAP 4' }
 ];
+
+export function getSeriesFormat(s: PublicRoomState | null | undefined): SeriesFormat {
+  return s?.room?.seriesFormat === 'BO3' ? 'BO3' : 'BO5';
+}
+
+export function getVetoSteps(s: PublicRoomState | null | undefined): readonly VetoStepConfig[] {
+  return getSeriesFormat(s) === 'BO3' ? BO3_VETO_STEPS : BO5_VETO_STEPS;
+}
+
+export function getPickemScoreOptions(
+  s: PublicRoomState | null | undefined
+): readonly PickemScoreOption[] {
+  return PICKEM_SCORE_OPTIONS_BY_FORMAT[getSeriesFormat(s)];
+}
+
+export function getDeciderMapNum(s: PublicRoomState | null | undefined): number {
+  return getSeriesFormat(s) === 'BO3' ? 3 : 5;
+}
+
+export function getWinsToClinch(s: PublicRoomState | null | undefined): number {
+  return getSeriesFormat(s) === 'BO3' ? 2 : 3;
+}
 
 export const SAFE_AVATAR_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 export const ROOM_ID_RE = /^[A-Z0-9_-]{2,24}$/;
@@ -251,14 +290,15 @@ export function getSeriesMaps(s: PublicRoomState): SeriesMapItem[] {
     });
   }
 
+  const deciderMapNum = getDeciderMapNum(s);
   if (s.veto?.decider) {
     list.push({
-      mapNum: 5,
+      mapNum: deciderMapNum,
       mapId: s.veto.decider.mapId,
       isDecider: true,
       pick: null,
       decider: s.veto.decider,
-      score: scoreByMapNum.get(5) || null
+      score: scoreByMapNum.get(deciderMapNum) || null
     });
   }
 
@@ -307,9 +347,10 @@ export function computeSeriesSummary(s: PublicRoomState): SeriesSummary {
     return { ...item, winner };
   });
 
+  const winsToClinch = getWinsToClinch(s);
   let seriesWinner: TeamKey | null = null;
-  if (winsA >= 3 && winsA > winsB) seriesWinner = 'A';
-  else if (winsB >= 3 && winsB > winsA) seriesWinner = 'B';
+  if (winsA >= winsToClinch && winsA > winsB) seriesWinner = 'A';
+  else if (winsB >= winsToClinch && winsB > winsA) seriesWinner = 'B';
 
   const winningScoreLabel = seriesWinner
     ? `${Math.max(winsA, winsB)}-${Math.min(winsA, winsB)}`

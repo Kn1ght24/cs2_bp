@@ -19,9 +19,10 @@ import {
   UsersThree
 } from '@phosphor-icons/react';
 import { Avatar } from '../../components/common/Avatar';
-import { AVATAR_PRESETS, getAvatarToneClass } from '../../constants/game';
+import { AVATAR_PRESETS, ROLES, getAvatarToneClass } from '../../constants/game';
 import { compressAvatarFile } from '../../services/avatar';
 import {
+  clampClientElo,
   generateRoomCode,
   generateRoomPassword,
   loadPrefs,
@@ -55,6 +56,8 @@ export function LoginPage() {
   const [roomPassword, setRoomPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [nickname, setNickname] = useState(initialPrefs.nickname);
+  const [elo, setElo] = useState(String(initialPrefs.elo));
+  const [role, setRole] = useState(initialPrefs.role);
   const [avatarColor, setAvatarColor] = useState(initialPrefs.avatarColor);
   const [avatarUrl, setAvatarUrl] = useState('');
 
@@ -66,6 +69,7 @@ export function LoginPage() {
 
   const [fieldErrors, setFieldErrors] = useState<{
     nickname?: string;
+    elo?: string;
     roomId?: string;
     password?: string;
   }>({});
@@ -114,6 +118,10 @@ export function LoginPage() {
     if (!cleanNick) {
       nextErrors.nickname = '请填写你的游戏 ID';
     }
+    const parsedElo = Number.parseInt(elo.trim(), 10);
+    if (Number.isNaN(parsedElo) || parsedElo < 500 || parsedElo > 4000) {
+      nextErrors.elo = '5E ELO 分数需在 500 ~ 4000 之间';
+    }
     if (!cleanRoom) {
       nextErrors.roomId = '房间号需为 2~24 位字母、数字、短横线或下划线';
     }
@@ -125,7 +133,7 @@ export function LoginPage() {
 
     if (Object.keys(nextErrors).length > 0) {
       setFieldErrors(nextErrors);
-      const firstMsg = nextErrors.nickname || nextErrors.roomId || nextErrors.password;
+      const firstMsg = nextErrors.nickname || nextErrors.elo || nextErrors.roomId || nextErrors.password;
       if (firstMsg) pushToast(firstMsg, 'error');
       return;
     }
@@ -137,6 +145,8 @@ export function LoginPage() {
       nickname: cleanNick,
       avatarColor,
       avatarUrl,
+      elo: clampClientElo(parsedElo, 2000),
+      role,
       ...(adminKeyInput.trim() ? { adminKey: adminKeyInput.trim() } : {}),
       ...(usingAdminBypass ? { joinAsReferee } : {}),
       ...(inviteToken ? { inviteToken } : {})
@@ -155,10 +165,10 @@ export function LoginPage() {
 
           <div className="space-y-3">
             <h1 className="font-display text-3xl font-bold tracking-tight text-white sm:text-5xl leading-[1.08] [text-wrap:balance]">
-              CS2 5v5 内战组织与 BO5 导播台
+              CS2 5v5 内战组织与 BO3/BO5 导播台
             </h1>
             <p className="max-w-[54ch] text-sm leading-relaxed text-slate-300 sm:text-base">
-              输入房间号与密码即刻开局：群内双队长 5EPL 蛇形选人，无缝衔接到 Major 赛制 BO5 七图 BP 与赛程导出。
+              输入房间号与密码即刻开局：群内双队长 5EPL 蛇形选人，无缝衔接到 Major 赛制 BO3 / BO5 七图 BP 与赛程导出。
             </p>
           </div>
 
@@ -180,9 +190,9 @@ export function LoginPage() {
                 <MapTrifold size={18} weight="bold" />
               </div>
               <div>
-                <div className="font-display text-sm font-bold text-white">Major BO5 地图 BP</div>
+                <div className="font-display text-sm font-bold text-white">Major BO3 / BO5 地图 BP</div>
                 <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                  支持自定义 7 图池与逐图 CT/T 选边、图 5 拼刀决边规则，一键导出公告文本与 JSON。
+                  支持 BO3 与 BO5 双赛制切换、自定义 7 图池与倒计时选图选边，一键导出公告文本与 JSON。
                 </p>
               </div>
             </div>
@@ -323,6 +333,51 @@ export function LoginPage() {
                     {fieldErrors.nickname ? (
                       <p className="mt-1 text-xs text-rose-400">{fieldErrors.nickname}</p>
                     ) : null}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="entry-elo"
+                        className="font-mono-num mb-1.5 block text-[11px] font-semibold tracking-wider text-slate-300"
+                      >
+                        5E ELO 分数（仅本人可改）
+                      </label>
+                      <input
+                        id="entry-elo"
+                        type="number"
+                        min={500}
+                        max={4000}
+                        required
+                        value={elo}
+                        onChange={(e) => setElo(e.target.value)}
+                        className="font-mono-num w-full rounded-lg border border-white/12 bg-[#12141b] px-3.5 py-2 text-sm text-white outline-none transition focus:border-[#ff5500]"
+                      />
+                      {fieldErrors.elo ? (
+                        <p className="mt-1 text-xs text-rose-400">{fieldErrors.elo}</p>
+                      ) : null}
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="entry-role"
+                        className="font-mono-num mb-1.5 block text-[11px] font-semibold tracking-wider text-slate-300"
+                      >
+                        擅长位置（自动记忆）
+                      </label>
+                      <select
+                        id="entry-role"
+                        value={role}
+                        onChange={(e) => setRole(e.target.value)}
+                        className="w-full rounded-lg border border-white/12 bg-[#12141b] px-3.5 py-2 text-sm text-white outline-none transition focus:border-[#ff5500]"
+                      >
+                        {ROLES.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                 </div>
 

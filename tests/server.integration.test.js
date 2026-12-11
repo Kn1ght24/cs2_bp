@@ -536,3 +536,71 @@ test('头像上传魔数校验与零 blob URL 读取策略验证', async (t) => 
   assert.equal(okRes.status, 200);
   assert.equal(okRes.data.state.players[0].avatarUrl, validJpegAvatar);
 });
+
+test('地图 BP 服务端倒计时超时自动执行 BAN/PICK 与选边、暂停及冻结联动集成验证', async (t) => {
+  const adminKey = 'test_veto_timer_admin_key_987654321';
+  const appCtx = createApp({
+    nodeEnv: 'test',
+    cookieSecure: false,
+    adminKey,
+    timerTickMs: 25
+  });
+
+  await new Promise((resolve) => appCtx.server.listen(0, '127.0.0.1', resolve));
+  const { port } = appCtx.server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const wsUrl = `ws://127.0.0.1:${port}/socket.io/?EIO=4&transport=websocket`;
+
+  const sockets = [];
+  t.after(async () => {
+    for (const s of sockets) s.close();
+    await appCtx.close();
+  });
+
+  const hostClient = new HttpSessionClient(baseUrl);
+  await hostClient.request('/api/me');
+  const enterRes = await hostClient.request('/api/room/enter', {
+    method: 'POST',
+    body: {
+      roomId: 'VETO-TMR',
+      password: 'pass1234',
+      nickname: 'TimerHost',
+      elo: 2550,
+      role: 'AWP 狙击',
+      adminKey,
+      joinAsReferee: false
+    }
+  });
+  assert.equal(enterRes.status, 200);
+  assert.equal(enterRes.data.state.players[0].elo, 2550);
+  assert.equal(enterRes.data.state.players[0].role, 'AWP 狙击');
+
+  const sock = new MiniSocketClient(wsUrl, hostClient.cookieHeader());
+  sockets.push(sock);
+  await sock.connect();
+
+  assert.equal((await sock.emitAction('player:fillDemo')).ok, true);
+  assert.equal((await sock.emitAction('draft:autoComplete')).ok, true);
+  assert.equal((await sock.emitAction('room:updateMeta', { seriesFormat: 'BO3' })).ok, true);
+  assert.equal((await sock.emitAction('veto:start')).ok, true);
+
+  // 将 BP 倒计时设为 5 秒（25ms/tick ≈ 125ms）验证第 0 步超时自动 BAN
+  assert.equal((await sock.emitAction('admin:setTimer', { scope: 'veto', seconds: 5 })).ok, true);
+  const afterBan1 = await sock.waitForState((s) => s.veto.bans.length === 1);
+  assert.equal(afterBan1.veto.stepIndex, 1);
+
+  // 暂停倒计时，再手动走完第 1 步 BAN 与第 2 步 PICK（进入 awaitingSide），然后恢复并调至 5s 验证自动选边
+  assert.equal((await sock.emitAction('veto:timerToggle')).ok, true);
+  const pausedState = await sock.waitForState((s) => s.veto.timerRunning === false);
+  assert.equal(pausedState.veto.timerRunning, false);
+
+  const used = new Set(pausedState.veto.bans.map((b) => b.mapId));
+  const avail = pausedState.activeMapIds.filter((id) => !used.has(id));
+  assert.equal((await sock.emitAction('veto:map', { mapId: avail[0] })).ok, true);
+  assert.equal((await sock.emitAction('veto:map', { mapId: avail[1] })).ok, true);
+
+  assert.equal((await sock.emitAction('veto:timerToggle')).ok, true);
+  assert.equal((await sock.emitAction('admin:setTimer', { scope: 'veto', seconds: 5 })).ok, true);
+  const afterAutoSide = await sock.waitForState((s) => s.veto.picks.length === 1);
+  assert.ok(['CT', 'T'].includes(afterAutoSide.veto.picks[0].side));
+});

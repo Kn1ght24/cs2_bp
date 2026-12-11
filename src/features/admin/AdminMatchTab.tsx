@@ -9,7 +9,7 @@ import {
   Snowflake,
   Trash
 } from '@phosphor-icons/react';
-import { getPlayer, getTeamName } from '../../constants/game';
+import { getDeciderMapNum, getPlayer, getSeriesFormat, getTeamName } from '../../constants/game';
 import { getMapMeta } from '../../constants/maps';
 import { useMatchStore } from '../../store/useMatchStore';
 import type { PublicRoomState, SideChoice } from '../../types/match';
@@ -20,9 +20,13 @@ interface AdminMatchTabProps {
 
 export function AdminMatchTab({ state }: AdminMatchTabProps) {
   const timerSec = useMatchStore((s) => s.timerSec);
+  const vetoTimerSec = useMatchStore((s) => s.vetoTimerSec);
   const sendAction = useMatchStore((s) => s.sendAction);
   const openModal = useMatchStore((s) => s.openModal);
   const pushToast = useMatchStore((s) => s.pushToast);
+
+  const seriesFormat = getSeriesFormat(state);
+  const deciderMapNum = getDeciderMapNum(state);
 
   const [freezeReason, setFreezeReason] = useState(state.adminControl.frozenReason || '');
   const [swapAId, setSwapAId] = useState('');
@@ -144,7 +148,7 @@ export function AdminMatchTab({ state }: AdminMatchTabProps) {
             onClick={() =>
               openModal({
                 kind: 'confirm',
-                title: '仅重置 BO5 地图 BP',
+                title: `仅重置 ${seriesFormat} 地图 BP`,
                 message: '将保留当前分好的 5v5 阵容与 Pick\'Em，仅清空 Ban/Pick 记录重选地图。',
                 confirmLabel: '仅重 BP',
                 danger: true,
@@ -357,8 +361,52 @@ export function AdminMatchTab({ state }: AdminMatchTabProps) {
       {state.veto.started ? (
         <div className="rounded-xl border border-[#ff5500]/30 bg-[#0d0f15] p-3.5 space-y-3">
           <div className="font-mono-num text-[11px] font-bold uppercase tracking-wider text-[#ff884d]">
-            BO5 地图 BP 精细干涉
+            {seriesFormat} 地图 BP 精细干涉
           </div>
+
+          {!state.veto.completed ? (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span className="inline-flex items-center gap-1">
+                  <Clock size={12} />
+                  <span>调整 BP 倒计时（当前 {vetoTimerSec}s）</span>
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void sendAction('admin:setTimer', {
+                      scope: 'veto',
+                      seconds: Math.min(120, vetoTimerSec + 15)
+                    })
+                  }
+                  className="rounded-lg border border-white/12 bg-white/5 py-1 text-xs font-bold text-white hover:bg-white/12 cursor-pointer"
+                >
+                  +15 秒
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void sendAction('admin:setTimer', {
+                      scope: 'veto',
+                      seconds: Math.min(120, vetoTimerSec + 30)
+                    })
+                  }
+                  className="rounded-lg border border-white/12 bg-white/5 py-1 text-xs font-bold text-white hover:bg-white/12 cursor-pointer"
+                >
+                  +30 秒
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void sendAction('admin:setTimer', { scope: 'veto', seconds: 30 })}
+                  className="rounded-lg border border-white/12 bg-white/5 py-1 text-xs font-bold text-slate-300 hover:bg-white/12 cursor-pointer"
+                >
+                  重置 30s
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           {/* Override Picked Map Sides */}
           {state.veto.picks.length > 0 ? (
@@ -438,7 +486,7 @@ export function AdminMatchTab({ state }: AdminMatchTabProps) {
                   ))}
                   {state.veto.decider ? (
                     <option value="DECIDER:0">
-                      MAP 5: {getMapMeta(state.veto.decider.mapId)?.name || state.veto.decider.mapId}
+                      MAP {deciderMapNum}: {getMapMeta(state.veto.decider.mapId)?.name || state.veto.decider.mapId}
                     </option>
                   ) : null}
                 </select>

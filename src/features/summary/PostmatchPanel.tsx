@@ -17,6 +17,7 @@ import {
   canManageRoom,
   computeMvpTally,
   computeSeriesSummary,
+  getDeciderMapNum,
   getTeamName,
   resolvePickSides
 } from '../../constants/game';
@@ -39,7 +40,8 @@ type DraftScoreMap = Record<number, { a: string; b: string }>;
 
 function buildScoreDrafts(state: PublicRoomState): DraftScoreMap {
   const next: DraftScoreMap = {};
-  for (let mapNum = 1; mapNum <= 5; mapNum += 1) {
+  const totalMaps = getDeciderMapNum(state);
+  for (let mapNum = 1; mapNum <= totalMaps; mapNum += 1) {
     const rec = state.postmatch.mapScores.find((m) => m.mapNum === mapNum);
     next[mapNum] = {
       a: rec ? String(rec.scoreA) : '',

@@ -396,6 +396,51 @@ test('引擎级管理员控制：独立裁判席、赛中热替补、热移交�
   assert.ok(pub.auditLog.length >= 8);
 });
 
+test('管理员边界与新特性协同：禁止改他人 ELO、6 人观众席上限、BP 倒计时调控及 BO3 干涉', () => {
+  const state = createRoomState({
+    roomId: 'ADMIN-BO3',
+    hostUser: { userId: 'u_admin', nickname: 'RefAdmin', avatarColor: '#a855f7', avatarUrl: '' },
+    isAdmin: true,
+    joinAsReferee: true
+  });
+  joinOrReconnectUser(state, { userId: 'u_p1', nickname: 'PlayerOne', avatarColor: '#e6b800', avatarUrl: '', elo: 2333 });
+  const p1 = state.players[0];
+
+  // 即便是超级管理员也不得修改他人已认领槽位的 ELO
+  assert.equal(applyAction(state, 'u_admin', 'player:edit', { playerId: p1.id, elo: 1500 }).ok, false);
+  assert.equal(p1.elo, 2333);
+
+  // 补满 10 人 + 6 观众后，管理员调人去观众席须受 6 人上限保护
+  assert.equal(applyAction(state, 'u_admin', 'player:fillDemo').ok, true);
+  for (let i = 1; i <= 6; i += 1) {
+    joinOrReconnectUser(state, { userId: `u_sp_${i}`, nickname: `Sp${i}`, avatarColor: '#22c55e', avatarUrl: '' });
+  }
+  assert.equal(applyAction(state, 'u_admin', 'admin:moveToSpectator', { playerId: p1.id }).ok, false);
+
+  // 切换 BO3，走完选人与 BO3 BP，验证 admin:setTimer(veto) 与 admin:vetoOverrideSide(1..2)
+  assert.equal(applyAction(state, 'u_admin', 'room:updateMeta', { seriesFormat: 'BO3' }).ok, true);
+  assert.equal(applyAction(state, 'u_admin', 'draft:autoComplete').ok, true);
+  assert.equal(applyAction(state, 'u_admin', 'veto:start').ok, true);
+
+  assert.equal(applyAction(state, 'u_admin', 'admin:setTimer', { scope: 'veto', seconds: 45 }).ok, true);
+  assert.equal(state.veto.timerSec, 45);
+
+  const maps = state.activeMapIds;
+  assert.equal(applyAction(state, 'u_admin', 'veto:map', { mapId: maps[0] }).ok, true);
+  assert.equal(applyAction(state, 'u_admin', 'veto:map', { mapId: maps[1] }).ok, true);
+  assert.equal(applyAction(state, 'u_admin', 'veto:map', { mapId: maps[2] }).ok, true);
+  assert.equal(applyAction(state, 'u_admin', 'veto:side', { side: 'CT' }).ok, true);
+  assert.equal(applyAction(state, 'u_admin', 'veto:map', { mapId: maps[3] }).ok, true);
+  assert.equal(applyAction(state, 'u_admin', 'veto:side', { side: 'T' }).ok, true);
+  assert.equal(applyAction(state, 'u_admin', 'veto:map', { mapId: maps[4] }).ok, true);
+  assert.equal(applyAction(state, 'u_admin', 'veto:map', { mapId: maps[5] }).ok, true);
+  assert.equal(state.veto.completed, true);
+
+  // BO3 仅允许改判 1~2 图，图 3 为 Decider 应被拒绝
+  assert.equal(applyAction(state, 'u_admin', 'admin:vetoOverrideSide', { mapNum: 2, side: 'CT' }).ok, true);
+  assert.equal(applyAction(state, 'u_admin', 'admin:vetoOverrideSide', { mapNum: 3, side: 'CT' }).ok, false);
+});
+
 test('全链路 HTTP + WebSocket 集成验证：密钥防爆破、免密空降、房内提权、强踢断连封禁、冻结拦截与全局解散房间', async (t) => {
   const adminKey = 'test_super_admin_key_9876543210';
   const appCtx = createApp({

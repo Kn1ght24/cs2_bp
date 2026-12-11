@@ -6,7 +6,12 @@ import {
   SlidersHorizontal,
   Snowflake
 } from '@phosphor-icons/react';
-import { DRAFT_SEQUENCE, getDraftTurnTeam, getTeamName } from '../../constants/game';
+import {
+  DRAFT_SEQUENCE,
+  getDraftTurnTeam,
+  getSeriesFormat,
+  getTeamName
+} from '../../constants/game';
 import { useMatchStore } from '../../store/useMatchStore';
 import type { PublicRoomState } from '../../types/match';
 import { DraftTimer } from './DraftTimer';
@@ -68,7 +73,7 @@ export function DraftHeader({ state, isHost, isAdmin = false }: DraftHeaderProps
               onClick={() => void sendAction('veto:start')}
               className="font-display inline-flex items-center gap-1.5 rounded-xl bg-[#ff5500] px-4 py-2 text-xs font-bold tracking-wider text-white shadow-[0_6px_20px_rgba(255,85,0,0.3)] transition hover:bg-[#ff6b22] active:scale-[0.98] cursor-pointer"
             >
-              <span>进入 BO5 地图 BP</span>
+              <span>进入 {getSeriesFormat(state)} 地图 BP</span>
               <ArrowRight size={14} weight="bold" />
             </button>
           ) : null}

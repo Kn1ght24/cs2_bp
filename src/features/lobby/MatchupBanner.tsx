@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowsLeftRight,
+  BellRinging,
   Coins,
   Copy,
   MapTrifold,
@@ -11,10 +12,10 @@ import {
   UserPlus,
   Users
 } from '@phosphor-icons/react';
-import { getPlayer } from '../../constants/game';
+import { getPlayer, getSeriesFormat } from '../../constants/game';
 import { copyToClipboard } from '../../services/export';
 import { useMatchStore } from '../../store/useMatchStore';
-import type { PublicRoomState } from '../../types/match';
+import type { PublicRoomState, SeriesFormat } from '../../types/match';
 
 interface MatchupBannerProps {
   state: PublicRoomState;
@@ -52,9 +53,13 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
 
   const capA = getPlayer(state, state.captains.A);
   const capB = getPlayer(state, state.captains.B);
+  const seriesFormat = getSeriesFormat(state);
   const ready = Boolean(
     state.players.length === 10 && capA && capB && capA.id !== capB.id
   );
+  const boundPlayers = state.players.filter((p) => Boolean(p.ownerUserId));
+  const readyCount = boundPlayers.filter((p) => p.ready).length;
+  const unreadyCount = boundPlayers.length - readyCount;
   const inviteUrl = `${window.location.origin}/?room=${encodeURIComponent(state.roomId)}`;
 
   const handleCopyInviteLink = async () => {
@@ -66,12 +71,29 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
   };
 
   const handleCopyGroupInvite = async () => {
-    const text = `CS2 内战房间已开启\n点击加入：${inviteUrl}\n房间号：${state.roomId}\n密码：${enteredPasswordCache}`;
+    const text = `CS2 内战房间已开启 [${seriesFormat}]\n点击加入：${inviteUrl}\n房间号：${state.roomId}\n密码：${enteredPasswordCache}`;
     const ok = await copyToClipboard(text);
     pushToast(
       ok ? '已复制群邀请文案（含链接与密码）' : '复制失败，请手动复制',
       ok ? 'success' : 'error'
     );
+  };
+
+  const handleStartDraft = () => {
+    if (!isHost || !ready) return;
+    if (unreadyCount > 0) {
+      openModal({
+        kind: 'confirm',
+        title: '仍有选手尚未点击准备',
+        message: `当前有 ${unreadyCount} 名已入座真人选手尚未准备就绪（已准备 ${readyCount}/${boundPlayers.length}），确定仍要立即开启 5EPL 队长选人吗？`,
+        confirmLabel: '仍要开选',
+        onConfirm: async () => {
+          await sendAction('draft:start');
+        }
+      });
+      return;
+    }
+    void sendAction('draft:start');
   };
 
   const handleTitleCommit = () => {
@@ -137,6 +159,44 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* BO3 / BO5 Format Switcher */}
+          <div
+            className="inline-flex items-center rounded-lg border border-white/12 bg-[#0d0f15] p-0.5"
+            role="group"
+            aria-label="赛事赛制选择"
+          >
+            {(['BO3', 'BO5'] as const satisfies readonly SeriesFormat[]).map((fmt) => {
+              const active = seriesFormat === fmt;
+              const canSwitch = isHost && !state.veto.started;
+              return (
+                <button
+                  key={fmt}
+                  type="button"
+                  disabled={!canSwitch}
+                  title={
+                    canSwitch
+                      ? `切换赛制为 ${fmt}`
+                      : state.veto.started
+                      ? 'BP 已开始，无法切换赛制'
+                      : `当前赛制：${seriesFormat}`
+                  }
+                  onClick={() => {
+                    if (canSwitch && !active) {
+                      void sendAction('room:updateMeta', { seriesFormat: fmt });
+                    }
+                  }}
+                  className={`font-mono-num rounded-md px-2.5 py-1 text-[11px] font-bold transition ${
+                    active
+                      ? 'bg-[#ff5500] text-white shadow-[0_2px_10px_rgba(255,85,0,0.35)]'
+                      : 'text-slate-400 hover:text-white'
+                  } ${canSwitch ? 'cursor-pointer' : 'cursor-default opacity-85'}`}
+                >
+                  {fmt}
+                </button>
+              );
+            })}
+          </div>
+
           <button
             type="button"
             onClick={() => void handleCopyInviteLink()}
@@ -159,6 +219,17 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
 
           {isHost ? (
             <>
+              <button
+                type="button"
+                disabled={state.draft.started}
+                onClick={() => void sendAction('lobby:readyCheck')}
+                title="向所有已入座未准备队员发送准备提醒"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/22 active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <BellRinging size={13} weight="bold" />
+                <span>全员点名 ({readyCount}/{boundPlayers.length})</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => openModal({ kind: 'mapPool' })}
@@ -292,7 +363,7 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
           <button
             type="button"
             disabled={!isHost || !ready}
-            onClick={() => void sendAction('draft:start')}
+            onClick={handleStartDraft}
             className={`font-display inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold tracking-wider transition active:scale-[0.98] ${
               ready && isHost
                 ? 'bg-[#ff5500] text-white shadow-[0_6px_20px_rgba(255,85,0,0.3)] hover:bg-[#ff6b22] cursor-pointer'
@@ -303,7 +374,9 @@ export function MatchupBanner({ state, isHost }: MatchupBannerProps) {
             <span>
               {isHost
                 ? ready
-                  ? '开启 5EPL 队长选人'
+                  ? unreadyCount > 0
+                    ? `开启 5EPL 队长选人 (${unreadyCount} 人未准备)`
+                    : '开启 5EPL 队长选人'
                   : `需满 10 人并指定双队长 (${state.players.length}/10)`
                 : '等待房主开启 5EPL 选人'}
             </span>

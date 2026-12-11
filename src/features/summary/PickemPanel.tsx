@@ -12,13 +12,14 @@ import {
 } from '@phosphor-icons/react';
 import { Avatar } from '../../components/common/Avatar';
 import {
-  PICKEM_SCORE_OPTIONS,
   calcAvgElo,
   canManageRoom,
   computeMyRole,
   computePickemStats,
   computeSeriesSummary,
   evaluatePickemVote,
+  getPickemScoreOptions,
+  getSeriesFormat,
   getTeamName
 } from '../../constants/game';
 import { useMatchStore } from '../../store/useMatchStore';
@@ -58,6 +59,8 @@ export function PickemPanel({ state, userId, compact = false }: PickemPanelProps
   const ownsPlayerSlot = Boolean(userId && state.players.some((p) => p.ownerUserId === userId));
   const amISpectator = !ownsPlayerSlot && (myRole === 'spectator' || myRole === 'admin');
 
+  const seriesFormat = getSeriesFormat(state);
+  const scoreOptions = getPickemScoreOptions(state);
   const summary = computeSeriesSummary(state);
   const stats = computePickemStats(state, summary);
   const myVote = state.pickem.votes.find((v) => v.userId === userId) || null;
@@ -269,7 +272,7 @@ export function PickemPanel({ state, userId, compact = false }: PickemPanelProps
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/8 bg-[#0d0f15] px-3.5 py-2.5">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono-num text-[11px] font-semibold text-slate-400">
-                  BO5 比分预测（可选）：
+                  {seriesFormat} 比分预测（可选）：
                 </span>
                 <button
                   type="button"
@@ -283,7 +286,7 @@ export function PickemPanel({ state, userId, compact = false }: PickemPanelProps
                 >
                   仅猜胜负
                 </button>
-                {PICKEM_SCORE_OPTIONS.map((scoreOpt) => {
+                {scoreOptions.map((scoreOpt) => {
                   const active = activeScoreChoice === scoreOpt;
                   return (
                     <button
@@ -395,7 +398,7 @@ export function PickemPanel({ state, userId, compact = false }: PickemPanelProps
         {showVotesList ? (
           state.pickem.votes.length === 0 ? (
             <div className="rounded-xl border border-dashed border-white/10 bg-[#0d0f15]/70 px-4 py-4 text-center text-xs text-slate-400">
-              暂无竞猜记录——欢迎观战席与双方队员抢先预测本轮胜负与 BO5 比分！
+              暂无竞猜记录——欢迎观战席与双方队员抢先预测本轮胜负与 {seriesFormat} 比分！
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">

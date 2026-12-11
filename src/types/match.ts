@@ -4,6 +4,8 @@ export type UserRole = 'admin' | 'host' | 'captainA' | 'captainB' | 'player' | '
 export type TeamKey = 'A' | 'B';
 export type SideChoice = 'CT' | 'T';
 export type DeciderSideMode = 'KNIFE' | 'A_CT' | 'A_T';
+export type SeriesFormat = 'BO3' | 'BO5';
+export type TimerScope = 'draft' | 'veto';
 
 export interface AdminProfile {
   userId: string;
@@ -54,12 +56,14 @@ export interface GlobalRoomSummary {
 
 export interface RoomMeta {
   title: string;
+  seriesFormat: SeriesFormat;
   teamAName: string;
   teamBName: string;
   firstPickTeam: TeamKey;
   firstVetoTeam: TeamKey;
   coinResult: string | null;
   coinFlippedAt: number;
+  readyCheckAt: number;
 }
 
 export interface Player {
@@ -71,6 +75,7 @@ export interface Player {
   role: string;
   color: string;
   avatarUrl: string;
+  ready: boolean;
 }
 
 export interface Spectator {
@@ -79,9 +84,11 @@ export interface Spectator {
   name: string;
   color: string;
   avatarUrl?: string;
+  elo?: number;
+  role?: string;
 }
 
-export type PickemScoreOption = '3-0' | '3-1' | '3-2';
+export type PickemScoreOption = '2-0' | '2-1' | '3-0' | '3-1' | '3-2';
 export type PickemOutcome = 'PENDING' | 'EXACT' | 'HIT' | 'MISS';
 
 export interface PickemVote {
@@ -179,6 +186,8 @@ export interface VetoState {
   picks: VetoPick[];
   decider: VetoDecider | null;
   history: VetoHistoryItem[];
+  timerSec: number;
+  timerRunning: boolean;
 }
 
 export interface PublicRoomState {
@@ -195,6 +204,7 @@ export interface PublicRoomState {
   spectators: Spectator[];
   onlineCount: number;
   spectatorCount: number;
+  maxSpectators?: number;
   captains: {
     A: string | null;
     B: string | null;
@@ -224,6 +234,8 @@ export interface EnterRoomPayload {
   nickname: string;
   avatarColor: string;
   avatarUrl: string;
+  elo?: number;
+  role?: string;
   adminKey?: string;
   joinAsReferee?: boolean;
   inviteToken?: string;

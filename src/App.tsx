@@ -10,9 +10,11 @@ import { LobbyPage } from './features/lobby/LobbyPage';
 import { LoginPage } from './features/login/LoginPage';
 import { SummaryPage } from './features/summary/SummaryPage';
 import { VetoPage } from './features/veto/VetoPage';
+import { useMatchNotifier } from './hooks/useMatchNotifier';
 import { useMatchStore } from './store/useMatchStore';
 
 export function App() {
+  useMatchNotifier();
   const booting = useMatchStore((s) => s.booting);
   const serverState = useMatchStore((s) => s.serverState);
   const isAdmin = useMatchStore((s) => s.isAdmin);

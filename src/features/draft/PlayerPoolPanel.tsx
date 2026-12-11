@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ArrowRight, CheckCircle } from '@phosphor-icons/react';
 import { Avatar } from '../../components/common/Avatar';
 import { EloBadge } from '../../components/common/EloBadge';
-import { ROLES } from '../../constants/game';
+import { ROLES, getSeriesFormat } from '../../constants/game';
 import { useMatchStore } from '../../store/useMatchStore';
 import type { Player, TeamKey } from '../../types/match';
 
@@ -23,7 +23,9 @@ export function PlayerPoolPanel({
   avgA,
   avgB
 }: PlayerPoolPanelProps) {
+  const serverState = useMatchStore((s) => s.serverState);
   const sendAction = useMatchStore((s) => s.sendAction);
+  const seriesFormat = getSeriesFormat(serverState);
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
 
   const sortedPool = [...pool].sort((a, b) => b.elo - a.elo);
@@ -149,11 +151,11 @@ export function PlayerPoolPanel({
               onClick={() => void sendAction('veto:start')}
               className="font-display mt-2 inline-flex items-center gap-2 rounded-xl bg-[#ff5500] px-5 py-2.5 text-xs font-bold tracking-wider text-white shadow-[0_6px_20px_rgba(255,85,0,0.3)] transition hover:bg-[#ff6b22] active:scale-[0.98] cursor-pointer"
             >
-              <span>开始 BO5 地图 BP</span>
+              <span>开始 {seriesFormat} 地图 BP</span>
               <ArrowRight size={14} weight="bold" />
             </button>
           ) : (
-            <p className="text-xs text-slate-400">等待房主开启 BO5 地图 BP</p>
+            <p className="text-xs text-slate-400">等待房主开启 {seriesFormat} 地图 BP</p>
           )}
         </div>
       )}

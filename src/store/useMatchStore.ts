@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { computeMyRole } from '../constants/game';
 import { apiRequest } from '../services/api';
-import { savePrefs } from '../services/prefs';
+import { loadPrefs, savePrefs } from '../services/prefs';
 import { matchSocket } from '../services/socket';
 import type {
   ActionAck,
@@ -37,6 +37,9 @@ interface MatchStore {
   enteredPasswordCache: string;
   timerSec: number;
   timerRunning: boolean;
+  vetoTimerSec: number;
+  vetoTimerRunning: boolean;
+  soundMuted: boolean;
   toasts: ToastItem[];
   modal: ModalState;
 
@@ -44,6 +47,7 @@ interface MatchStore {
   enterRoom: (payload: EnterRoomPayload) => Promise<boolean>;
   exitRoom: () => Promise<void>;
   sendAction: (type: string, payload?: Record<string, unknown>) => Promise<ActionAck>;
+  toggleSoundMuted: () => void;
   authenticateAdmin: (adminKey: string) => Promise<boolean>;
   logoutAdmin: () => Promise<void>;
   setAdminDrawerOpen: (open: boolean) => void;
@@ -101,12 +105,18 @@ export const useMatchStore = create<MatchStore>((set, get) => {
           roomId: nextState.roomId,
           role: computeMyRole(nextState, uid, adminFlag),
           timerSec: nextState.draft.timerSec,
-          timerRunning: nextState.draft.timerRunning
+          timerRunning: nextState.draft.timerRunning,
+          vetoTimerSec: nextState.veto.timerSec ?? 30,
+          vetoTimerRunning: Boolean(nextState.veto.timerRunning)
         });
       },
-      onTick: ({ timerSec, timerRunning }) => {
+      onTick: ({ scope, timerSec, timerRunning }) => {
         // 仅更新计时器切片，避免触发主界面树全量重渲染
-        set({ timerSec, timerRunning });
+        if (scope === 'veto') {
+          set({ vetoTimerSec: timerSec, vetoTimerRunning: timerRunning });
+        } else {
+          set({ timerSec, timerRunning });
+        }
       },
       onNotice: ({ message, type }) => {
         get().pushToast(message, type || 'info');
@@ -146,8 +156,17 @@ export const useMatchStore = create<MatchStore>((set, get) => {
     enteredPasswordCache: '',
     timerSec: 30,
     timerRunning: false,
+    vetoTimerSec: 30,
+    vetoTimerRunning: false,
+    soundMuted: loadPrefs().soundMuted,
     toasts: [],
     modal: null,
+
+    toggleSoundMuted: () => {
+      const nextMuted = !get().soundMuted;
+      savePrefs({ soundMuted: nextMuted });
+      set({ soundMuted: nextMuted });
+    },
 
     pushToast: (message, type = 'info') => {
       const id = `toast_${++toastSeq}`;
@@ -185,7 +204,9 @@ export const useMatchStore = create<MatchStore>((set, get) => {
             serverState: me.state,
             role: computeMyRole(me.state, me.userId, Boolean(me.isAdmin)),
             timerSec: me.state.draft.timerSec,
-            timerRunning: me.state.draft.timerRunning
+            timerRunning: me.state.draft.timerRunning,
+            vetoTimerSec: me.state.veto.timerSec ?? 30,
+            vetoTimerRunning: Boolean(me.state.veto.timerRunning)
           });
           connectRoomSocket();
         }
@@ -209,7 +230,9 @@ export const useMatchStore = create<MatchStore>((set, get) => {
 
         savePrefs({
           nickname: payload.nickname,
-          avatarColor: payload.avatarColor
+          avatarColor: payload.avatarColor,
+          ...(payload.elo !== undefined ? { elo: payload.elo } : {}),
+          ...(payload.role ? { role: payload.role } : {})
         });
 
         if (window.location.search) {
@@ -226,7 +249,9 @@ export const useMatchStore = create<MatchStore>((set, get) => {
           role: computeMyRole(data.state, data.userId, adminFlag),
           enteredPasswordCache: payload.password,
           timerSec: data.state.draft.timerSec,
-          timerRunning: data.state.draft.timerRunning
+          timerRunning: data.state.draft.timerRunning,
+          vetoTimerSec: data.state.veto.timerSec ?? 30,
+          vetoTimerRunning: Boolean(data.state.veto.timerRunning)
         });
 
         connectRoomSocket();
@@ -274,6 +299,8 @@ export const useMatchStore = create<MatchStore>((set, get) => {
         enteredPasswordCache: '',
         timerSec: 30,
         timerRunning: false,
+        vetoTimerSec: 30,
+        vetoTimerRunning: false,
         modal: null
       });
 

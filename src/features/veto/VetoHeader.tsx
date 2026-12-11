@@ -5,9 +5,16 @@ import {
   SlidersHorizontal,
   Snowflake
 } from '@phosphor-icons/react';
-import { BO5_VETO_STEPS, getTeamName, getVetoTeam } from '../../constants/game';
+import {
+  getDeciderMapNum,
+  getSeriesFormat,
+  getTeamName,
+  getVetoSteps,
+  getVetoTeam
+} from '../../constants/game';
 import { useMatchStore } from '../../store/useMatchStore';
 import type { PublicRoomState, TeamKey } from '../../types/match';
+import { VetoTimer } from './VetoTimer';
 
 interface VetoHeaderProps {
   state: PublicRoomState;
@@ -20,7 +27,10 @@ export function VetoHeader({ state, isHost, isAdmin = false, activeTeam }: VetoH
   const sendAction = useMatchStore((s) => s.sendAction);
   const openModal = useMatchStore((s) => s.openModal);
   const setAdminDrawerOpen = useMatchStore((s) => s.setAdminDrawerOpen);
-  const currStep = BO5_VETO_STEPS[state.veto.stepIndex] || null;
+  const steps = getVetoSteps(state);
+  const seriesFormat = getSeriesFormat(state);
+  const deciderMapNum = getDeciderMapNum(state);
+  const currStep = steps[state.veto.stepIndex] || null;
   const pending = state.veto.awaitingSide;
 
   return (
@@ -31,7 +41,7 @@ export function VetoHeader({ state, isHost, isAdmin = false, activeTeam }: VetoH
             {state.room.teamAName}
           </span>
           <span className="font-mono-num rounded-md border border-white/15 bg-white/6 px-2 py-0.5 text-[11px] font-bold text-slate-200">
-            BO5
+            {seriesFormat}
           </span>
           <span className="font-display text-sm font-bold text-amber-400 sm:text-base">
             {state.room.teamBName}
@@ -69,7 +79,9 @@ export function VetoHeader({ state, isHost, isAdmin = false, activeTeam }: VetoH
           ) : null}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {!state.veto.completed ? <VetoTimer isHost={isHost} /> : null}
+
           {isHost ? (
             <button
               type="button"
@@ -123,7 +135,7 @@ export function VetoHeader({ state, isHost, isAdmin = false, activeTeam }: VetoH
                 onClick={() =>
                   openModal({
                     kind: 'confirm',
-                    title: '仅重置 BO5 地图 BP',
+                    title: `仅重置 ${seriesFormat} 地图 BP`,
                     message: '保留 5v5 阵容与 Pick\'Em，仅清空地图 Ban/Pick 记录重选地图？',
                     confirmLabel: '仅重 BP',
                     danger: true,
@@ -151,7 +163,7 @@ export function VetoHeader({ state, isHost, isAdmin = false, activeTeam }: VetoH
 
       {/* 7-step Veto Track */}
       <div className="grid grid-cols-4 divide-x divide-y divide-white/8 bg-[#0d0f15] sm:grid-cols-7 sm:divide-y-0">
-        {BO5_VETO_STEPS.map((st, idx) => {
+        {steps.map((st, idx) => {
           const team = getVetoTeam(state, st.team);
           const done = idx < state.veto.stepIndex;
           const curr = idx === state.veto.stepIndex && !state.veto.completed;
@@ -192,7 +204,9 @@ export function VetoHeader({ state, isHost, isAdmin = false, activeTeam }: VetoH
               : ''
           }`}
         >
-          <div className="font-mono-num text-[10px] font-bold text-[#ff884d]">MAP 5</div>
+          <div className="font-mono-num text-[10px] font-bold text-[#ff884d]">
+            MAP {deciderMapNum}
+          </div>
           <div className="font-display mt-0.5 text-xs font-bold text-slate-200">DECIDER</div>
         </div>
       </div>

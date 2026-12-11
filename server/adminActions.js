@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { sanitizeText, sanitizeColor, sanitizeAvatarUrl } = require('./security');
+const { sanitizeText, sanitizeColor, sanitizeAvatarUrl, clampElo } = require('./security');
 
 const MAX_AUDIT_LOG = 100;
 
@@ -70,33 +70,41 @@ function isUserBanned(state, userId, nickname) {
   );
 }
 
-function upsertSpectatorRecord(state, { userId, name, color, avatarUrl }) {
+function upsertSpectatorRecord(state, { userId, name, color, avatarUrl, elo, role }) {
   if (!userId) return;
   const cleanName = sanitizeText(name, 24) || 'Spectator';
   const cleanColor = sanitizeColor(color, '#a855f7');
   const cleanAvatar = sanitizeAvatarUrl(avatarUrl) || '';
+  const hasElo = elo !== undefined && elo !== null && String(elo).trim() !== '';
+  const cleanElo = hasElo ? clampElo(elo, 2000) : null;
+  const cleanRole = typeof role === 'string' && role.trim() ? role.trim() : null;
   const existing = state.spectators.find((s) => s.userId === userId);
   if (existing) {
     existing.name = cleanName;
     existing.color = cleanColor;
     if (cleanAvatar) existing.avatarUrl = cleanAvatar;
+    if (cleanElo !== null) existing.elo = cleanElo;
+    if (cleanRole) existing.role = cleanRole;
   } else {
     state.spectators.push({
       userId,
       name: cleanName,
       color: cleanColor,
-      avatarUrl: cleanAvatar
+      avatarUrl: cleanAvatar,
+      elo: cleanElo ?? 2000,
+      role: cleanRole || 'IGL 指挥'
     });
   }
 }
 
-function syncPostmatchMapIds(state) {
+function syncPostmatchMapIds(state, getSeriesConfig) {
   if (!state.postmatch || !Array.isArray(state.postmatch.mapScores)) return;
+  const cfg = getSeriesConfig(state);
   for (const scoreRec of state.postmatch.mapScores) {
-    if (scoreRec.mapNum <= 4) {
+    if (scoreRec.mapNum <= cfg.pickCount) {
       const p = state.veto.picks.find((item) => item.mapNum === scoreRec.mapNum);
       if (p) scoreRec.mapId = p.mapId;
-    } else if (scoreRec.mapNum === 5 && state.veto.decider) {
+    } else if (scoreRec.mapNum === cfg.deciderMapNum && state.veto.decider) {
       scoreRec.mapId = state.veto.decider.mapId;
     }
   }
@@ -108,8 +116,11 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
   const {
     ROLES,
     AVATAR_PALETTE,
+    MAX_PLAYERS = 10,
+    MAX_SPECTATORS = 6,
     getPlayer,
     getTeamName,
+    getSeriesConfig,
     syncTeamNameToCaptain,
     reconcileCaptains,
     invalidateMatchProgress,
@@ -180,7 +191,7 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
       if (state.draft.started) {
         return { ok: false, message: '选人已开始，请先解绑空位或在成员列表使用替补入场' };
       }
-      if (state.players.length >= 10) {
+      if (state.players.length >= MAX_PLAYERS) {
         return { ok: false, message: '参赛席已满 10 人，请先移出一名成员后再下场参战' };
       }
 
@@ -188,10 +199,13 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
         id: `p_${state.nextPlayerSeq++}`,
         ownerUserId: actorUserId,
         name: adminProfile.name,
-        elo: 2200,
-        role: ROLES[state.players.length % ROLES.length],
+        elo: clampElo(adminProfile.elo, 2200),
+        role: ROLES.includes(adminProfile.role)
+          ? adminProfile.role
+          : ROLES[state.players.length % ROLES.length],
         color: adminProfile.color,
-        avatarUrl: adminProfile.avatarUrl || ''
+        avatarUrl: adminProfile.avatarUrl || '',
+        ready: false
       };
       state.players.push(newPlayer);
       if (!state.captains.A) {
@@ -311,7 +325,7 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
       if (state.draft.started) {
         return { ok: false, message: '选人已开始，请使用“赛中热替补”替换场上成员' };
       }
-      if (state.players.length >= 10) {
+      if (state.players.length >= MAX_PLAYERS) {
         return { ok: false, message: '参赛席位已满 10 人' };
       }
 
@@ -320,10 +334,11 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
         id: `p_${state.nextPlayerSeq++}`,
         ownerUserId: spec.userId,
         name: spec.name,
-        elo: 2000,
-        role: ROLES[state.players.length % ROLES.length],
+        elo: clampElo(spec.elo, 2000),
+        role: ROLES.includes(spec.role) ? spec.role : ROLES[state.players.length % ROLES.length],
         color: spec.color || AVATAR_PALETTE[state.players.length % AVATAR_PALETTE.length],
-        avatarUrl: spec.avatarUrl || ''
+        avatarUrl: spec.avatarUrl || '',
+        ready: false
       };
       state.players.push(newPlayer);
       if (!state.captains.A) {
@@ -352,13 +367,19 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
       }
       const targetUid = target.ownerUserId;
       const targetName = target.name;
+      const alreadySpec = state.spectators.some((s) => s.userId === targetUid);
+      if (!isRoomAdminUser(state, targetUid) && !alreadySpec && state.spectators.length >= MAX_SPECTATORS) {
+        return { ok: false, message: `观众席已满（上限 ${MAX_SPECTATORS} 人）` };
+      }
 
       if (!isRoomAdminUser(state, targetUid)) {
         upsertSpectatorRecord(state, {
           userId: targetUid,
           name: target.name,
           color: target.color,
-          avatarUrl: target.avatarUrl
+          avatarUrl: target.avatarUrl,
+          elo: target.elo,
+          role: target.role
         });
         syncMemberVoteProfiles(state, targetUid, {
           name: target.name,
@@ -387,12 +408,17 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
 
       const prevUid = target.ownerUserId;
       target.ownerUserId = null;
-      if (!isRoomAdminUser(state, prevUid)) {
+      if (
+        !isRoomAdminUser(state, prevUid) &&
+        (state.spectators.some((s) => s.userId === prevUid) || state.spectators.length < MAX_SPECTATORS)
+      ) {
         upsertSpectatorRecord(state, {
           userId: prevUid,
           name: target.name,
           color: target.color,
-          avatarUrl: target.avatarUrl
+          avatarUrl: target.avatarUrl,
+          elo: target.elo,
+          role: target.role
         });
         syncMemberVoteProfiles(state, prevUid, {
           name: target.name,
@@ -417,6 +443,8 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
       const oldName = target.name;
       const oldColor = target.color;
       const oldAvatar = target.avatarUrl;
+      const oldElo = target.elo;
+      const oldRole = target.role;
 
       state.spectators = state.spectators.filter((s) => s.userId !== spectatorUserId);
 
@@ -425,7 +453,9 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
           userId: oldOwnerId,
           name: oldName,
           color: oldColor,
-          avatarUrl: oldAvatar
+          avatarUrl: oldAvatar,
+          elo: oldElo,
+          role: oldRole
         });
         syncMemberVoteProfiles(state, oldOwnerId, {
           name: oldName,
@@ -596,6 +626,7 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
       state.adminControl.frozenReason = reason;
       if (nextFrozen) {
         state.draft.timerRunning = false;
+        state.veto.timerRunning = false;
       }
       appendAuditLog(
         state,
@@ -607,20 +638,46 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
           : '已恢复双方队长正常操作权限'
       );
       state.version += 1;
+      const shouldResumeVeto =
+        !nextFrozen && state.phase === 'veto' && state.veto.started && !state.veto.completed;
       return {
         ok: true,
         notice: nextFrozen ? '裁判已冻结全房操作流程' : '已解除流程冻结，双方可继续操作',
-        sideEffects: nextFrozen ? { stopTimer: true } : undefined
+        sideEffects: nextFrozen
+          ? { stopTimer: true }
+          : shouldResumeVeto
+          ? { resumeVetoTimer: true }
+          : undefined
       };
     }
 
     case 'admin:setTimer': {
-      if (!state.draft.started || state.draft.completed) {
-        return { ok: false, message: '仅可在进行中的选人阶段调整倒计时' };
-      }
+      const requestedScope =
+        safePayload.scope === 'veto'
+          ? 'veto'
+          : safePayload.scope === 'draft'
+          ? 'draft'
+          : state.phase === 'veto'
+          ? 'veto'
+          : 'draft';
+
       const parsed = Number.parseInt(String(safePayload.seconds ?? ''), 10);
       if (Number.isNaN(parsed) || parsed < 5 || parsed > 120) {
         return { ok: false, message: '倒计时秒数需为 5~120 的整数' };
+      }
+
+      if (requestedScope === 'veto') {
+        if (!state.veto.started || state.veto.completed) {
+          return { ok: false, message: '仅可在进行中的地图 BP 阶段调整倒计时' };
+        }
+        state.veto.timerSec = parsed;
+        appendAuditLog(state, actorUserId, actorName, '调整 BP 计时', `将当前地图 BP 剩余时间设为 ${parsed} 秒`);
+        state.version += 1;
+        return { ok: true, notice: `地图 BP 倒计时已调整为 ${parsed} 秒` };
+      }
+
+      if (!state.draft.started || state.draft.completed) {
+        return { ok: false, message: '仅可在进行中的选人阶段调整倒计时' };
       }
       state.draft.timerSec = parsed;
       appendAuditLog(state, actorUserId, actorName, '调整选人计时', `将当前选人剩余时间设为 ${parsed} 秒`);
@@ -725,7 +782,8 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
     }
 
     case 'admin:vetoRollback': {
-      if (!state.veto.started) return { ok: false, message: 'BO5 地图 BP 尚未开始' };
+      const cfg = getSeriesConfig(state);
+      if (!state.veto.started) return { ok: false, message: `${cfg.format} 地图 BP 尚未开始` };
       const targetStep = Number(safePayload.stepIndex);
       if (!Number.isInteger(targetStep) || targetStep < 0 || targetStep > state.veto.stepIndex) {
         return { ok: false, message: '无效的 BP 回滚步数' };
@@ -736,10 +794,12 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
           return { ok: false, message: '当前已处于该 BP 步骤' };
         }
         state.veto.awaitingSide = null;
+        state.veto.timerSec = 30;
+        state.veto.timerRunning = false;
         state.phase = 'veto';
         appendAuditLog(state, actorUserId, actorName, '回滚 BP 选边', `撤销 MAP ${targetStep + 1} 待选边状态`);
         state.version += 1;
-        return { ok: true, notice: '已撤销当前待选边状态' };
+        return { ok: true, notice: '已撤销当前待选边状态', sideEffects: { stopTimer: true } };
       }
 
       const kept = state.veto.history.slice(0, targetStep).map((h) => ({ ...h }));
@@ -766,6 +826,8 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
       state.veto.awaitingSide = null;
       state.veto.decider = null;
       state.veto.completed = false;
+      state.veto.timerSec = 30;
+      state.veto.timerRunning = false;
       state.postmatch = createEmptyPostmatch();
       state.phase = 'veto';
 
@@ -774,17 +836,18 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
         actorUserId,
         actorName,
         '回滚 BP 步骤',
-        `将 BO5 地图 BP 精确回滚至第 #${kept.length + 1} 步`
+        `将 ${cfg.format} 地图 BP 精确回滚至第 #${kept.length + 1} 步`
       );
       state.version += 1;
-      return { ok: true, notice: `已回滚至 BP 第 #${kept.length + 1} 步` };
+      return { ok: true, notice: `已回滚至 BP 第 #${kept.length + 1} 步`, sideEffects: { stopTimer: true } };
     }
 
     case 'admin:vetoOverrideSide': {
+      const cfg = getSeriesConfig(state);
       const mapNum = Number(safePayload.mapNum);
       const side = safePayload.side === 'T' ? 'T' : (safePayload.side === 'CT' ? 'CT' : '');
-      if (!Number.isInteger(mapNum) || mapNum < 1 || mapNum > 4 || !side) {
-        return { ok: false, message: '无效的图号（1~4）或阵营选择' };
+      if (!Number.isInteger(mapNum) || mapNum < 1 || mapNum > cfg.pickCount || !side) {
+        return { ok: false, message: `无效的图号（1~${cfg.pickCount}）或阵营选择` };
       }
       const pick = state.veto.picks.find((p) => p.mapNum === mapNum);
       if (!pick) return { ok: false, message: `MAP ${mapNum} 尚未完成选图与选边` };
@@ -805,7 +868,8 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
     }
 
     case 'admin:vetoReplaceMap': {
-      if (!state.veto.started) return { ok: false, message: 'BO5 BP 尚未开始' };
+      const cfg = getSeriesConfig(state);
+      if (!state.veto.started) return { ok: false, message: `${cfg.format} BP 尚未开始` };
       const targetType = String(safePayload.targetType || '').toUpperCase();
       const targetIndex = Number(safePayload.targetIndex);
       const newMapId = String(safePayload.newMapId || '');
@@ -834,7 +898,7 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
         if (targetType === 'DECIDER') {
           if (!state.veto.decider) return false;
           oldMapId = state.veto.decider.mapId;
-          targetDesc = 'MAP 5 DECIDER';
+          targetDesc = `MAP ${cfg.deciderMapNum} DECIDER`;
           if (val) state.veto.decider.mapId = val;
           return true;
         }
@@ -882,7 +946,7 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
           h.mapId = state.veto.picks[pickCursor++].mapId;
         }
       }
-      syncPostmatchMapIds(state);
+      syncPostmatchMapIds(state, getSeriesConfig);
 
       appendAuditLog(
         state,
@@ -896,10 +960,15 @@ function applyAdminAction(state, actorUserId, type, safePayload, helpers) {
     }
 
     case 'admin:resetVetoOnly': {
+      const cfg = getSeriesConfig(state);
       const vetoRes = startVetoInternal(state);
       if (!vetoRes.ok) return vetoRes;
-      appendAuditLog(state, actorUserId, actorName, '仅重置地图 BP', '保留 5v5 阵容与 Pick\'Em，重开 BO5 地图 BP');
-      return { ok: true, notice: '已仅重置 BO5 地图 BP（保留 5v5 阵容）' };
+      appendAuditLog(state, actorUserId, actorName, '仅重置地图 BP', `保留 5v5 阵容与 Pick'Em，重开 ${cfg.format} 地图 BP`);
+      return {
+        ok: true,
+        notice: `已仅重置 ${cfg.format} 地图 BP（保留 5v5 阵容）`,
+        sideEffects: vetoRes.sideEffects
+      };
     }
 
     case 'admin:setBanner': {

@@ -6,7 +6,9 @@ import {
   canManageRoom,
   computeMvpTally,
   computeSeriesSummary,
+  getDeciderMapNum,
   getPlayer,
+  getSeriesFormat,
   getTeamName,
   resolvePickSides
 } from '../../constants/game';
@@ -31,6 +33,8 @@ export function SummaryPage() {
   if (!serverState) return null;
 
   const isHost = canManageRoom(serverState, userId, isAdmin);
+  const seriesFormat = getSeriesFormat(serverState);
+  const deciderMapNum = getDeciderMapNum(serverState);
   const announcement = buildMatchAnnouncement(serverState);
   const avgA = calcAvgElo(serverState, serverState.draft.teamA);
   const avgB = calcAvgElo(serverState, serverState.draft.teamB);
@@ -257,11 +261,11 @@ export function SummaryPage() {
         })}
       </div>
 
-      {/* BO5 Series Maps */}
+      {/* Series Maps */}
       <div className="esports-panel rounded-2xl overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/8 bg-[#141720] px-4 py-3 sm:px-5">
           <h3 className="font-display text-sm font-bold tracking-wide text-white">
-            BO5 SERIES MAPS
+            {seriesFormat} SERIES MAPS
           </h3>
           <div className="flex flex-wrap items-center gap-2">
             {serverState.veto.bans.map((b) => {
@@ -278,7 +282,11 @@ export function SummaryPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
+        <div
+          className={`grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 ${
+            seriesFormat === 'BO3' ? 'lg:grid-cols-3' : 'lg:grid-cols-5'
+          }`}
+        >
           {serverState.veto.picks.map((p) => {
             const m = getMapMeta(p.mapId);
             const { ctTeamName, tTeamName } = resolvePickSides(p, serverState);
@@ -338,7 +346,9 @@ export function SummaryPage() {
                       </span>
                     </div>
                   ) : summary.seriesWinner ? (
-                    <div className="mt-1 text-[10px] text-slate-400">BO5 已决胜 · 未进行</div>
+                    <div className="mt-1 text-[10px] text-slate-400">
+                      {seriesFormat} 已决胜 · 未进行
+                    </div>
                   ) : null}
                 </div>
               </div>
@@ -349,7 +359,7 @@ export function SummaryPage() {
             ? (() => {
                 const decider = serverState.veto.decider;
                 const dm = getMapMeta(decider.mapId);
-                const mapScore = scoreByMapNum.get(5) || null;
+                const mapScore = scoreByMapNum.get(deciderMapNum) || null;
                 const sideTxt =
                   decider.sideMode === 'KNIFE'
                     ? 'KNIFE FOR SIDE (拼刀)'
@@ -370,7 +380,7 @@ export function SummaryPage() {
 
                     <div className="relative z-10 flex items-center justify-between gap-2">
                       <span className="font-display rounded bg-[#ff5500] px-2 py-0.5 text-[10px] font-bold text-white">
-                        MAP 5
+                        MAP {deciderMapNum}
                       </span>
                       <span className="font-mono-num text-[10px] font-bold text-[#ff884d]">
                         DECIDER
@@ -409,7 +419,7 @@ export function SummaryPage() {
                         </div>
                       ) : summary.seriesWinner ? (
                         <div className="text-[10px] font-normal text-slate-400">
-                          BO5 已决胜 · 未进行
+                          {seriesFormat} 已决胜 · 未进行
                         </div>
                       ) : null}
                     </div>
@@ -429,7 +439,7 @@ export function SummaryPage() {
       {/* Text Announcement Preview */}
       <div className="esports-panel rounded-2xl p-4 sm:p-5 space-y-2">
         <div className="font-mono-num text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-          赛前赛程公告（含阵容与 BO5 地图 BP）
+          赛前赛程公告（含阵容与 {seriesFormat} 地图 BP）
         </div>
         <pre className="font-mono-num m-0 overflow-x-auto whitespace-pre-wrap rounded-xl border border-white/8 bg-[#0d0f15] p-4 text-xs leading-relaxed text-slate-200">
           {announcement}

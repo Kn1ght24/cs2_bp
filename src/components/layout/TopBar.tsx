@@ -6,9 +6,11 @@ import {
   Key,
   SignOut,
   SlidersHorizontal,
+  SpeakerHigh,
+  SpeakerSlash,
   WifiSlash
 } from '@phosphor-icons/react';
-import { canManageRoom } from '../../constants/game';
+import { canManageRoom, getSeriesFormat } from '../../constants/game';
 import { useMatchStore } from '../../store/useMatchStore';
 import type { NavPhase, UserRole } from '../../types/match';
 import { Avatar } from '../common/Avatar';
@@ -58,6 +60,8 @@ export function TopBar() {
   const adminDrawerOpen = useMatchStore((s) => s.adminDrawerOpen);
   const connected = useMatchStore((s) => s.connected);
   const reconnecting = useMatchStore((s) => s.reconnecting);
+  const soundMuted = useMatchStore((s) => s.soundMuted);
+  const toggleSoundMuted = useMatchStore((s) => s.toggleSoundMuted);
   const sendAction = useMatchStore((s) => s.sendAction);
   const exitRoom = useMatchStore((s) => s.exitRoom);
   const openModal = useMatchStore((s) => s.openModal);
@@ -65,6 +69,7 @@ export function TopBar() {
 
   const currentPhase: NavPhase = serverState ? serverState.phase : 'login';
   const isHost = canManageRoom(serverState, userId, isAdmin);
+  const seriesFormat = getSeriesFormat(serverState);
   const rm = role ? ROLE_META[role] : ROLE_META.spectator;
 
   const myPlayer = serverState?.players.find((p) => p.ownerUserId === userId) || null;
@@ -87,7 +92,7 @@ export function TopBar() {
               CS2 INHOUSE
             </div>
             <div className="font-mono-num text-[10px] tracking-widest text-slate-400">
-              5EPL · MAJOR BO5
+              5EPL · MAJOR BO3/BO5
             </div>
           </div>
         </div>
@@ -98,6 +103,12 @@ export function TopBar() {
           aria-label="赛事阶段导航"
         >
           {NAV_TABS.map((tab) => {
+            const tabLabel =
+              tab.id === 'veto'
+                ? serverState
+                  ? `${seriesFormat} BP`
+                  : '地图 BP'
+                : tab.label;
             const active = tab.id === currentPhase;
             const done =
               (tab.id === 'login' && Boolean(serverState)) ||
@@ -114,7 +125,7 @@ export function TopBar() {
                   !serverState
                     ? '请先进入房间'
                     : isHost
-                    ? `切换到${tab.label}`
+                    ? `切换到${tabLabel}`
                     : '由房主控制阶段推进'
                 }
                 onClick={() => {
@@ -141,7 +152,7 @@ export function TopBar() {
                 >
                   {done && !active ? <Check size={12} weight="bold" /> : tab.code}
                 </span>
-                <span className={active ? 'inline' : 'hidden sm:inline'}>{tab.label}</span>
+                <span className={active ? 'inline' : 'hidden sm:inline'}>{tabLabel}</span>
               </button>
             );
           })}
@@ -149,6 +160,20 @@ export function TopBar() {
 
         {/* User / Status Area */}
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={toggleSoundMuted}
+            title={soundMuted ? '已静音（点击开启提示音效）' : '提示音效已开启（点击静音）'}
+            aria-label={soundMuted ? '开启提示音效' : '静音提示音效'}
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${
+              soundMuted
+                ? 'border-white/10 bg-white/4 text-slate-500 hover:border-white/25 hover:text-slate-300'
+                : 'border-[#ff5500]/35 bg-[#ff5500]/12 text-[#ff884d] hover:bg-[#ff5500]/22'
+            }`}
+          >
+            {soundMuted ? <SpeakerSlash size={15} weight="bold" /> : <SpeakerHigh size={15} weight="bold" />}
+          </button>
+
           {!serverState ? (
             isAdmin ? (
               <button

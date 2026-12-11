@@ -17,6 +17,10 @@ export function PlayerModal({ player, onClose }: PlayerModalProps) {
 
   const isEdit = Boolean(player);
   const isHost = canManageRoom(serverState, userId, isAdmin);
+  const isOwner = Boolean(player?.ownerUserId && player.ownerUserId === userId);
+  const isUnclaimed = !player || !player.ownerUserId;
+  const draftLocked = Boolean(serverState?.draft.started);
+  const canEditElo = !draftLocked && (isOwner || (isHost && isUnclaimed));
 
   const [name, setName] = useState(player?.name || '');
   const [elo, setElo] = useState(player ? String(player.elo) : '2100');
@@ -38,7 +42,7 @@ export function PlayerModal({ player, onClose }: PlayerModalProps) {
         name: trimmed,
         role
       };
-      if (isHost) {
+      if (canEditElo) {
         payload.elo = elo;
       }
       if (isEdit && player) {
@@ -105,14 +109,18 @@ export function PlayerModal({ player, onClose }: PlayerModalProps) {
               htmlFor="modal-player-elo"
               className="font-mono-num mb-1.5 block text-[11px] font-semibold tracking-wider text-slate-300"
             >
-              {isHost ? '5E ELO 分数' : '5E ELO (仅房主可调)'}
+              {canEditElo
+                ? '5E ELO 分数'
+                : draftLocked
+                ? '5E ELO (开选后已锁定)'
+                : '5E ELO (仅选手本人可改)'}
             </label>
             <input
               id="modal-player-elo"
               type="number"
               min={500}
               max={4000}
-              disabled={!isHost}
+              disabled={!canEditElo}
               value={elo}
               onChange={(e) => setElo(e.target.value)}
               className="font-mono-num w-full rounded-lg border border-white/12 bg-[#0d0f15] px-3 py-2 text-sm text-white outline-none transition focus:border-[#ff5500] disabled:opacity-50"
